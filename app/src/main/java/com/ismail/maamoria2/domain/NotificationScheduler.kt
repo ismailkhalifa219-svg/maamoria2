@@ -43,7 +43,6 @@ object NotificationScheduler {
             ).apply {
                 description = "تذكير أيام العمل والتنبيهات الهامة"
                 enableVibration(true)
-                enableLights(true)
             }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
@@ -129,17 +128,8 @@ object NotificationScheduler {
                     val pi = PendingIntent.getBroadcast(
                         context, 71000 + offset, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-                            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-                        } else {
-                            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-                        }
-                        scheduledCount++
-                    } catch (_: Exception) {
-                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-                        scheduledCount++
-                    }
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                    scheduledCount++
                 }
             }
         }

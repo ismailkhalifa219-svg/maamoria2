@@ -1,0 +1,315 @@
+package com.ismail.maamoria2.domain
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Base64
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import com.ismail.maamoria2.data.DailyReportEntity
+import com.ismail.maamoria2.data.PenaltyEntity
+import com.ismail.maamoria2.data.ShiftDayEntity
+import java.io.File
+import java.io.FileOutputStream
+
+object ExportManager {
+
+    fun buildWhatsappText(report: DailyReportEntity): String {
+        val visits = DomainLogic.parseVisits(report.visitsJson)
+        val sb = StringBuilder()
+        sb.append("*تقرير مأمورية (${report.dayName} ${report.date})*\n")
+        if (report.teamLeader.isNotBlank()) sb.append("• قائد الطقم: ${report.teamLeader}\n")
+        if (report.technician.isNotBlank()) sb.append("• الفني: ${report.technician}\n")
+        if (report.secondTechnician.isNotBlank()) sb.append("• فني ثانٍ: ${report.secondTechnician}\n")
+        if (report.driverName.isNotBlank()) sb.append("• السائق: ${report.driverName}\n")
+        if (report.vehicleNumber.isNotBlank()) sb.append("• السيارة: ${report.vehicleNumber}\n")
+        if (report.departureTime.isNotBlank() || report.returnTime.isNotBlank()) {
+            sb.append("• المواعيد: خروج ${report.departureTime.ifBlank { "-" }} | عودة ${report.returnTime.ifBlank { "-" }}\n")
+        }
+        sb.append("\n*الزيارات (${visits.size}):*\n")
+        if (visits.isEmpty()) {
+            sb.append("- لا توجد زيارات مسجلة\n")
+        } else {
+            visits.forEachIndexed { idx, v ->
+                val num = if (v.machineNumber.isNotBlank()) "#${v.machineNumber}" else ""
+                val nm = v.machineName.ifBlank { "ماكينة" }
+                val tp = if (v.visitType.isNotBlank()) " | ${v.visitType}" else ""
+                val tm = if (v.startTime.isNotBlank() || v.endTime.isNotBlank()) " (${v.startTime}-${v.endTime})" else ""
+                val nt = if (v.notes.isNotBlank()) " - ${v.notes}" else ""
+                sb.append("${idx + 1}. $num $nm$tp$tm$nt\n")
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    fun buildShiftHandoverText(report: DailyReportEntity): String {
+        val visits = DomainLogic.parseVisits(report.visitsJson)
+        val dep = report.departureTime
+        val ret = report.returnTime
+        val workMins = visits.sumOf { DomainLogic.minutesDiff(it.startTime, it.endTime) }
+        val missionMins = DomainLogic.minutesDiff(dep, ret)
+        val gapMins = DomainLogic.calcTravelGapMinutes(dep, ret, visits)
+
+        return buildString {
+            append("📋 *تسليم شيفت ومأمورية*\n")
+            append("التاريخ: ${report.date} (${report.dayName})\n")
+            append("الطاقم: ${report.teamLeader} / ${report.technician} / سائق: ${report.driverName} (${report.vehicleNumber})\n")
+            append("إجمالي الزيارات: ${visits.size} | مدة المأمورية: ${DomainLogic.formatDuration(missionMins)} | العمل الفعلي: ${DomainLogic.formatDuration(workMins)} | الفراغ: ${DomainLogic.formatDuration(gapMins)}\n")
+            append("──────────────\n")
+            visits.forEachIndexed { i, v ->
+                append("${i + 1}) [${v.machineNumber}] ${v.machineName} -> ${v.visitType} (${v.startTime} - ${v.endTime})\n")
+            }
+        }.trim()
+    }
+
+    fun shareText(context: Context, title: String, text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, title))
+    }
+
+    fun exportDailyReportPdf(context: Context, report: DailyReportEntity) {
+        val pdf = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+        val page = pdf.startPage(pageInfo)
+        val canvas: Canvas = page.canvas
+
+        val navyColor = Color.parseColor("#1E3A8A")
+        val slateBorder = Color.parseColor("#CBD5E1")
+        val lightBg = Color.parseColor("#F8FAFC")
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyColor
+            textSize = 18f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+        }
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textSize = 11f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+        }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textSize = 10.5f
+            textAlign = Paint.Align.RIGHT
+        }
+        val whiteHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val linePaint = Paint().apply {
+            color = slateBorder
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        val fillPaint = Paint().apply { style = Paint.Style.FILL }
+
+        var y = 42f
+        val rightX = 560f
+        val leftX = 35f
+
+        canvas.drawText("تقرير مأمورية وزيارات ماكينات", rightX, y, titlePaint)
+        textPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("${report.dayName} | ${report.date}", leftX, y, textPaint)
+        textPaint.textAlign = Paint.Align.RIGHT
+
+        y += 10f
+        val topLine = Paint().apply { color = navyColor; strokeWidth = 2.5f }
+        canvas.drawLine(leftX, y, rightX, y, topLine)
+        y += 16f
+
+        val headerRows = listOf(
+            "قائد الطقم: ${report.teamLeader.ifBlank { "-" }}" to "الفني: ${report.technician.ifBlank { "-" }}",
+            "فني ثانٍ: ${report.secondTechnician.ifBlank { "-" }}" to "حرس: ${report.guard.ifBlank { "-" }}",
+            "السائق: ${report.driverName.ifBlank { "-" }}" to "رقم السيارة: ${report.vehicleNumber.ifBlank { "-" }}",
+            "وقت الخروج: ${report.departureTime.ifBlank { "-" }}" to "وقت العودة: ${report.returnTime.ifBlank { "-" }}"
+        )
+
+        val midX = (leftX + rightX) / 2f
+        headerRows.forEachIndexed { idx, pair ->
+            if (idx % 2 == 0) {
+                fillPaint.color = lightBg
+                canvas.drawRect(leftX, y, rightX, y + 24f, fillPaint)
+            }
+            canvas.drawRect(midX, y, rightX, y + 24f, linePaint)
+            canvas.drawRect(leftX, y, midX, y + 24f, linePaint)
+            canvas.drawText(pair.first, rightX - 8f, y + 16f, textPaint)
+            canvas.drawText(pair.second, midX - 8f, y + 16f, textPaint)
+            y += 24f
+        }
+
+        y += 18f
+        val visits = DomainLogic.parseVisits(report.visitsJson)
+        canvas.drawText("تفاصيل الماكينات والأعطال (${visits.size})", rightX, y, boldPaint)
+        y += 8f
+
+        val colWidths = listOf(28f, 95f, 65f, 125f, 48f, 48f, 116f)
+        val headers = listOf("م", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")
+
+        fillPaint.color = navyColor
+        canvas.drawRect(leftX, y, rightX, y + 24f, fillPaint)
+
+        var curX = rightX
+        headers.forEachIndexed { i, title ->
+            val w = colWidths[i]
+            canvas.drawText(title, curX - w / 2f, y + 16f, whiteHeaderPaint)
+            curX -= w
+        }
+        y += 24f
+
+        if (visits.isEmpty()) {
+            canvas.drawRect(leftX, y, rightX, y + 26f, linePaint)
+            textPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText("لا توجد زيارات مسجلة في هذا التقرير", midX, y + 17f, textPaint)
+            textPaint.textAlign = Paint.Align.RIGHT
+            y += 26f
+        } else {
+            visits.forEachIndexed { idx, v ->
+                if (idx % 2 == 1) {
+                    fillPaint.color = Color.parseColor("#F6F8FB")
+                    canvas.drawRect(leftX, y, rightX, y + 24f, fillPaint)
+                }
+                val cells = listOf(
+                    "${idx + 1}",
+                    v.machineName.ifBlank { "-" },
+                    v.machineNumber.ifBlank { "-" },
+                    v.visitType.ifBlank { "-" },
+                    v.startTime.ifBlank { "-" },
+                    v.endTime.ifBlank { "-" },
+                    v.notes.ifBlank { "-" }
+                )
+                curX = rightX
+                cells.forEachIndexed { i, cellVal ->
+                    val w = colWidths[i]
+                    canvas.drawRect(curX - w, y, curX, y + 24f, linePaint)
+                    textPaint.textAlign = Paint.Align.CENTER
+                    val clipped = if (cellVal.length > 22) cellVal.take(20) + ".." else cellVal
+                    canvas.drawText(clipped, curX - w / 2f, y + 16f, textPaint)
+                    curX -= w
+                }
+                y += 24f
+            }
+        }
+        if (report.signatureBase64.isNotBlank()) {
+            try {
+                val cleanB64 = report.signatureBase64.substringAfter(",")
+                val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+                val sigBmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (sigBmp != null && y + 85f < 820f) {
+                    y += 18f
+                    val scaled = Bitmap.createScaledBitmap(sigBmp, 130, 50, true)
+                    canvas.drawBitmap(scaled, leftX + 10f, y, null)
+                    y += 56f
+                    canvas.drawLine(leftX, y, leftX + 150f, y, linePaint)
+                    textPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText("توقيع قائد الطقم / المسؤول", leftX + 75f, y + 14f, textPaint)
+                }
+            } catch (_: Exception) { }
+        }
+
+        pdf.finishPage(page)
+        val fileName = "report-${report.date.ifBlank { DomainLogic.todayIso() }}.pdf"
+        saveAndShareFile(context, fileName, "application/pdf") { out ->
+            pdf.writeTo(out)
+        }
+        pdf.close()
+    }
+
+    fun exportReportsCsv(context: Context, reports: List<DailyReportEntity>, filename: String = "reports.csv") {
+        val sb = StringBuilder("\uFEFF")
+        sb.append(csvRow(listOf("التاريخ", "اليوم", "قائد الطقم", "الفني", "السائق", "السيارة", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")))
+        reports.forEach { r ->
+            val visits = DomainLogic.parseVisits(r.visitsJson)
+            if (visits.isEmpty()) {
+                sb.append(csvRow(listOf(r.date, r.dayName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, "", "", "", "", "", "")))
+            } else {
+                visits.forEach { v ->
+                    sb.append(csvRow(listOf(r.date, r.dayName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, v.machineName, v.machineNumber, v.visitType, v.startTime, v.endTime, v.notes)))
+                }
+            }
+        }
+        saveAndShareFile(context, filename, "text/csv") { out ->
+            out.write(sb.toString().toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    fun exportShiftsCsv(context: Context, shifts: List<ShiftDayEntity>, filename: String = "shifts.csv") {
+        val sb = StringBuilder("\uFEFF")
+        sb.append(csvRow(listOf("التاريخ", "الشيفتات", "ملاحظات")))
+        shifts.sortedBy { it.date }.forEach { s ->
+            sb.append(csvRow(listOf(s.date, s.shiftType, s.notes)))
+        }
+        saveAndShareFile(context, filename, "text/csv") { out ->
+            out.write(sb.toString().toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    fun exportPenaltiesCsv(context: Context, penalties: List<PenaltyEntity>, filename: String = "penalties.csv") {
+        val sb = StringBuilder("\uFEFF")
+        sb.append(csvRow(listOf("النوع", "التاريخ", "الوقت", "أيام", "المبلغ", "رقم القرار", "الحالة", "السبب")))
+        penalties.forEach { p ->
+            sb.append(csvRow(listOf(p.type, p.date, p.time, p.days.toString(), p.amount.toString(), p.refNumber, p.status, p.reason)))
+        }
+        saveAndShareFile(context, filename, "text/csv") { out ->
+            out.write(sb.toString().toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    private fun csvRow(cols: List<String>): String {
+        val quote = "\""
+        return cols.joinToString(",") { quote + it.replace(quote, quote + quote) + quote } + "\n"
+    }
+
+    private fun saveAndShareFile(
+        context: Context,
+        fileName: String,
+        mimeType: String,
+        writer: (java.io.OutputStream) -> Unit
+    ) {
+        try {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val file = File(exportDir, fileName)
+            FileOutputStream(file).use { writer(it) }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/Maamoria/exports")
+                }
+                val uri = context.contentResolver.insert(MediaStore.Files.getContentUri("external"), values)
+                uri?.let { context.contentResolver.openOutputStream(it)?.use { os -> writer(os) } }
+            }
+
+            Toast.makeText(context, "تم الحفظ في Documents/Maamoria/exports/$fileName", Toast.LENGTH_SHORT).show()
+
+            val shareUri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, shareUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "مشاركة / فتح $fileName"))
+        } catch (e: Exception) {
+            Toast.makeText(context, "خطأ أثناء التصدير: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+}

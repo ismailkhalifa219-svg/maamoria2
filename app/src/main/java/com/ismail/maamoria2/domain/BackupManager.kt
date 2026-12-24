@@ -7,14 +7,19 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.JsonReader
+import android.util.JsonToken
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.ismail.maamoria2.data.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
 
 object BackupManager {
 
@@ -63,88 +68,193 @@ object BackupManager {
 
         saveAndShareJson(context, "Maamoria_FullBackup_${DomainLogic.todayIso()}.json", root.toString(2))
     }
+
     suspend fun importFullBackupJson(context: Context, uri: Uri, db: AppDatabase, settingsStore: SettingsStore, currentSettings: UserSettings) {
-        try {
-            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return
-            val cleanText = raw.trim().removePrefix("\uFEFF")
-            val parsedRoot = JSONObject(cleanText)
-            val dataNode = parsedRoot.optJSONObject("db") ?: parsedRoot.optJSONObject("data") ?: parsedRoot
-            val dao = db.appDao()
-            var importedCount = 0
+        val resultMsg = withContext(Dispatchers.IO) {
+            try {
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext "تعذر فتح الملف من النظام"
+                val reader = JsonReader(InputStreamReader(inputStream, Charsets.UTF_8))
+                reader.isLenient = true
 
-            val sObj = parsedRoot.optJSONObject("settings") ?: parsedRoot.optJSONObject("prefs")
-            val oldMachines = dataNode.optJSONObject("machines")?.toString()
-            val oldFaults = dataNode.optJSONArray("faults")?.toString()
+                val dao = db.appDao()
+                var count = 0
+                var updatedSettings = currentSettings
 
-            settingsStore.saveSettings(
-                currentSettings.copy(
-                    ownerName = sObj?.optString("ownerName", currentSettings.ownerName) ?: currentSettings.ownerName,
-                    empCode = sObj?.optString("empCode", currentSettings.empCode) ?: currentSettings.empCode,
-                    empDept = sObj?.optString("empDept", currentSettings.empDept) ?: currentSettings.empDept,
-                    empBranch = sObj?.optString("empBranch", currentSettings.empBranch) ?: currentSettings.empBranch,
-                    annualQuota = sObj?.optInt("annualQuota", currentSettings.annualQuota) ?: currentSettings.annualQuota,
-                    casualQuota = sObj?.optInt("casualQuota", currentSettings.casualQuota) ?: currentSettings.casualQuota,
-                    machinesDictJson = sObj?.optString("machinesDictJson")?.takeIf { it.isNotBlank() } ?: oldMachines ?: currentSettings.machinesDictJson,
-                    faultsDictJson = sObj?.optString("faultsDictJson")?.takeIf { it.isNotBlank() } ?: oldFaults ?: currentSettings.faultsDictJson
-                )
-            )
-
-            dataNode.optJSONArray("reports")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val h = o.optJSONObject("header") ?: o
-                    val visitsStr = when {
-                        o.has("visitsJson") -> o.optString("visitsJson", "[]")
-                        o.optJSONArray("visits") != null -> o.getJSONArray("visits").toString()
-                        else -> "[]"
+                fun readJsonValueAsString(r: JsonReader): String {
+                    return when (r.peek()) {
+                        JsonToken.STRING -> r.nextString()
+                        JsonToken.NUMBER -> r.nextString()
+                        JsonToken.BOOLEAN -> r.nextBoolean().toString()
+                        JsonToken.NULL -> { r.nextNull(); "" }
+                        else -> { r.skipValue(); "" }
                     }
-                    val dt = h.optString("date")
-                    if (dt.isNotBlank()) {
-                        dao.upsertReport(
-                            DailyReportEntity(
-                                0L, dt, h.optString("dayName", DomainLogic.getArabicDayName(dt)),
-                                h.optString("teamLeader"), h.optString("technician"), h.optString("secondTechnician"),
-                                h.optString("driverName"), h.optString("vehicleNumber"), h.optString("guard"),
-                                h.optString("departureTime"), h.optString("returnTime"), "",
-                                o.optString("signatureBase64", o.optString("signature")), visitsStr
+                }
+
+                fun readObjectToMap(r: JsonReader): Map<String, String> {
+                    val map = mutableMapOf<String, String>()
+                    r.beginObject()
+                    while (r.hasNext()) {
+                        val k = r.nextName()
+                        if (r.peek() == JsonToken.BEGIN_OBJECT || r.peek() == JsonToken.BEGIN_ARRAY) r.skipValue()
+                        else map[k] = readJsonValueAsString(r)
+                    }
+                    r.endObject()
+                    return map
+                }
+                fun parseReportsArray(r: JsonReader) {
+                    r.beginArray()
+                    while (r.hasNext()) {
+                        if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue }
+                        r.beginObject()
+                        var headerMap = emptyMap<String, String>()
+                        val flatMap = mutableMapOf<String, String>()
+                        var visitsStr = "[]"
+                        var sig = ""
+                        var shiftId = ""
+
+                        while (r.hasNext()) {
+                            when (val key = r.nextName()) {
+                                "header" -> if (r.peek() == JsonToken.BEGIN_OBJECT) headerMap = readObjectToMap(r) else r.skipValue()
+                                "visits" -> {
+                                    if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                        val vArr = JSONArray()
+                                        r.beginArray()
+                                        while (r.hasNext()) {
+                                            if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                                val vm = readObjectToMap(r)
+                                                vArr.put(JSONObject().apply {
+                                                    put("id", vm["id"] ?: System.nanoTime().toString())
+                                                    put("machineNumber", vm["machineNumber"] ?: vm["code"] ?: "")
+                                                    put("machineName", vm["machineName"] ?: vm["name"] ?: "")
+                                                    put("visitType", vm["visitType"] ?: vm["fault"] ?: "")
+                                                    put("startTime", vm["startTime"] ?: "")
+                                                    put("endTime", vm["endTime"] ?: "")
+                                                    put("notes", vm["notes"] ?: "")
+                                                })
+                                            } else r.skipValue()
+                                        }
+                                        r.endArray()
+                                        visitsStr = vArr.toString()
+                                    } else r.skipValue()
+                                }
+                                "visitsJson" -> visitsStr = readJsonValueAsString(r)
+                                "signature", "signatureBase64" -> sig = readJsonValueAsString(r)
+                                "shiftId" -> shiftId = readJsonValueAsString(r)
+                                else -> flatMap[key] = readJsonValueAsString(r)
+                            }
+                        }
+                        r.endObject()
+
+                        val src = if (headerMap.isNotEmpty()) headerMap else flatMap
+                        val dt = src["date"] ?: ""
+                        if (dt.isNotBlank()) {
+                            dao.upsertReport(
+                                DailyReportEntity(
+                                    0L, dt, src["dayName"] ?: DomainLogic.getArabicDayName(dt),
+                                    src["teamLeader"] ?: "", src["technician"] ?: "", src["secondTechnician"] ?: "",
+                                    src["driverName"] ?: "", src["vehicleNumber"] ?: "", src["guard"] ?: "",
+                                    src["departureTime"] ?: "", src["returnTime"] ?: "", shiftId, sig, visitsStr
+                                )
                             )
-                        )
-                        importedCount++
+                            count++
+                        }
+                    }
+                    r.endArray()
+                }
+
+                fun parseDbNode(r: JsonReader) {
+                    r.beginObject()
+                    while (r.hasNext()) {
+                        when (r.nextName()) {
+                            "reports" -> if (r.peek() == JsonToken.BEGIN_ARRAY) parseReportsArray(r) else r.skipValue()
+                            "machines" -> if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                val m = readObjectToMap(r)
+                                val obj = JSONObject(updatedSettings.machinesDictJson)
+                                m.forEach { (k, v) -> obj.put(k, v); count++ }
+                                updatedSettings = updatedSettings.copy(machinesDictJson = obj.toString())
+                            } else r.skipValue()
+                            "faults" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                val arr = JSONArray(updatedSettings.faultsDictJson)
+                                r.beginArray()
+                                while (r.hasNext()) { arr.put(readJsonValueAsString(r)); count++ }
+                                r.endArray()
+                                updatedSettings = updatedSettings.copy(faultsDictJson = arr.toString())
+                            } else r.skipValue()
+                            "shifts" -> if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                r.beginObject()
+                                while (r.hasNext()) {
+                                    val dt = r.nextName()
+                                    val shName = if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                        val sm = readObjectToMap(r)
+                                        sm["type"] ?: sm["name"] ?: ""
+                                    } else readJsonValueAsString(r)
+                                    if (shName.isNotBlank()) {
+                                        dao.upsertShiftDay(ShiftDayEntity(dt, shName, "#72639C", shName.equals("Off", true) || shName.equals("Leave", true)))
+                                        count++
+                                    }
+                                }
+                                r.endObject()
+                            } else r.skipValue()
+                            "leaves" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                r.beginArray()
+                                while (r.hasNext()) {
+                                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                        val lm = readObjectToMap(r)
+                                        dao.upsertLeave(LeaveEntity(0L, lm["type"] ?: "سنوية", lm["date"] ?: "", (lm["daysCount"] ?: lm["days"] ?: "1").toDoubleOrNull() ?: 1.0, lm["status"] ?: "معتمد", lm["timeFrom"] ?: "", lm["timeTo"] ?: "", lm["reason"] ?: ""))
+                                        count++
+                                    } else r.skipValue()
+                                }
+                                r.endArray()
+                            } else r.skipValue()
+                            "penalties" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                r.beginArray()
+                                while (r.hasNext()) {
+                                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                        val pm = readObjectToMap(r)
+                                        dao.upsertPenalty(PenaltyEntity(0L, pm["type"] ?: "جزاء", pm["status"] ?: "ساري", pm["date"] ?: "", pm["time"] ?: "", (pm["days"] ?: "0").toDoubleOrNull() ?: 0.0, (pm["amount"] ?: "0").toDoubleOrNull() ?: 0.0, pm["refNumber"] ?: pm["ref"] ?: "", "", pm["reason"] ?: ""))
+                                        count++
+                                    } else r.skipValue()
+                                }
+                                r.endArray()
+                            } else r.skipValue()
+                            else -> r.skipValue()
+                        }
+                    }
+                    r.endObject()
+                }
+
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "db", "data" -> if (reader.peek() == JsonToken.BEGIN_OBJECT) parseDbNode(reader) else reader.skipValue()
+                        "reports" -> if (reader.peek() == JsonToken.BEGIN_ARRAY) parseReportsArray(reader) else reader.skipValue()
+                        "settings", "prefs" -> if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                            val sm = readObjectToMap(reader)
+                            updatedSettings = updatedSettings.copy(
+                                ownerName = sm["ownerName"]?.takeIf { it.isNotBlank() } ?: updatedSettings.ownerName,
+                                empCode = sm["empCode"]?.takeIf { it.isNotBlank() } ?: updatedSettings.empCode,
+                                empDept = sm["empDept"]?.takeIf { it.isNotBlank() } ?: updatedSettings.empDept,
+                                empBranch = sm["empBranch"]?.takeIf { it.isNotBlank() } ?: updatedSettings.empBranch,
+                                annualQuota = sm["annualQuota"]?.toIntOrNull() ?: updatedSettings.annualQuota,
+                                casualQuota = sm["casualQuota"]?.toIntOrNull() ?: updatedSettings.casualQuota,
+                                machinesDictJson = sm["machinesDictJson"]?.takeIf { it.isNotBlank() } ?: updatedSettings.machinesDictJson,
+                                faultsDictJson = sm["faultsDictJson"]?.takeIf { it.isNotBlank() } ?: updatedSettings.faultsDictJson
+                            )
+                        } else reader.skipValue()
+                        else -> reader.skipValue()
                     }
                 }
-            }
+                reader.endObject()
+                reader.close()
 
-            dataNode.optJSONObject("shifts")?.let { shiftsObj ->
-                shiftsObj.keys().forEach { dt ->
-                    val valItem = shiftsObj.opt(dt)
-                    val shName = if (valItem is JSONObject) valItem.optString("type", valItem.optString("name")) else valItem?.toString() ?: ""
-                    if (shName.isNotBlank()) {
-                        dao.upsertShiftDay(ShiftDayEntity(dt, shName, "#72639C", shName.equals("Off", true) || shName.equals("Leave", true)))
-                        importedCount++
-                    }
-                }
+                settingsStore.saveSettings(updatedSettings)
+                "تم استيراد ($count) عنصر بنجاح من النسخة الاحتياطية!"
+            } catch (e: Exception) {
+                "فشل الاستيراد: ${e.message}"
             }
-
-            dataNode.optJSONArray("leaves")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    dao.upsertLeave(LeaveEntity(0L, o.optString("type"), o.optString("date"), o.optDouble("daysCount", o.optDouble("days", 1.0)), o.optString("status", "معتمد"), o.optString("timeFrom"), o.optString("timeTo"), o.optString("reason")))
-                    importedCount++
-                }
-            }
-
-            dataNode.optJSONArray("penalties")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    dao.upsertPenalty(PenaltyEntity(0L, o.optString("type"), o.optString("status", "ساري"), o.optString("date"), o.optString("time"), o.optDouble("days"), o.optDouble("amount"), o.optString("refNumber", o.optString("ref")), "", o.optString("reason")))
-                    importedCount++
-                }
-            }
-
-            Toast.makeText(context, "تم استيراد ($importedCount) سجل بنجاح!", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            Toast.makeText(context, "تعذر قراءة الملف: ${e.message}", Toast.LENGTH_LONG).show()
         }
+        Toast.makeText(context, resultMsg, Toast.LENGTH_LONG).show()
     }
 
     fun exportDictsJson(context: Context, settings: UserSettings) {

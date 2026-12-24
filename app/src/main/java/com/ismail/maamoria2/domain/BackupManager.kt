@@ -65,56 +65,85 @@ object BackupManager {
     }
     suspend fun importFullBackupJson(context: Context, uri: Uri, db: AppDatabase, settingsStore: SettingsStore, currentSettings: UserSettings) {
         try {
-            val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return
-            val root = JSONObject(text)
+            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return
+            val cleanText = raw.trim().removePrefix("\uFEFF")
+            val parsedRoot = JSONObject(cleanText)
+            val dataNode = parsedRoot.optJSONObject("db") ?: parsedRoot.optJSONObject("data") ?: parsedRoot
             val dao = db.appDao()
+            var importedCount = 0
 
-            root.optJSONObject("settings")?.let { s ->
-                settingsStore.saveSettings(
-                    currentSettings.copy(
-                        ownerName = s.optString("ownerName", currentSettings.ownerName),
-                        empCode = s.optString("empCode", currentSettings.empCode),
-                        empDept = s.optString("empDept", currentSettings.empDept),
-                        empBranch = s.optString("empBranch", currentSettings.empBranch),
-                        annualQuota = s.optInt("annualQuota", currentSettings.annualQuota),
-                        casualQuota = s.optInt("casualQuota", currentSettings.casualQuota),
-                        machinesDictJson = s.optString("machinesDictJson", currentSettings.machinesDictJson),
-                        faultsDictJson = s.optString("faultsDictJson", currentSettings.faultsDictJson)
-                    )
+            val sObj = parsedRoot.optJSONObject("settings") ?: parsedRoot.optJSONObject("prefs")
+            val oldMachines = dataNode.optJSONObject("machines")?.toString()
+            val oldFaults = dataNode.optJSONArray("faults")?.toString()
+
+            settingsStore.saveSettings(
+                currentSettings.copy(
+                    ownerName = sObj?.optString("ownerName", currentSettings.ownerName) ?: currentSettings.ownerName,
+                    empCode = sObj?.optString("empCode", currentSettings.empCode) ?: currentSettings.empCode,
+                    empDept = sObj?.optString("empDept", currentSettings.empDept) ?: currentSettings.empDept,
+                    empBranch = sObj?.optString("empBranch", currentSettings.empBranch) ?: currentSettings.empBranch,
+                    annualQuota = sObj?.optInt("annualQuota", currentSettings.annualQuota) ?: currentSettings.annualQuota,
+                    casualQuota = sObj?.optInt("casualQuota", currentSettings.casualQuota) ?: currentSettings.casualQuota,
+                    machinesDictJson = sObj?.optString("machinesDictJson")?.takeIf { it.isNotBlank() } ?: oldMachines ?: currentSettings.machinesDictJson,
+                    faultsDictJson = sObj?.optString("faultsDictJson")?.takeIf { it.isNotBlank() } ?: oldFaults ?: currentSettings.faultsDictJson
                 )
-            }
+            )
 
-            root.optJSONArray("reports")?.let { arr ->
+            dataNode.optJSONArray("reports")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    dao.upsertReport(
-                        DailyReportEntity(
-                            0L, o.optString("date"), o.optString("dayName"), o.optString("teamLeader"),
-                            o.optString("technician"), o.optString("secondTechnician"), o.optString("driverName"),
-                            o.optString("vehicleNumber"), o.optString("guard"), o.optString("departureTime"),
-                            o.optString("returnTime"), "", o.optString("signatureBase64"), o.optString("visitsJson", "[]")
+                    val h = o.optJSONObject("header") ?: o
+                    val visitsStr = when {
+                        o.has("visitsJson") -> o.optString("visitsJson", "[]")
+                        o.optJSONArray("visits") != null -> o.getJSONArray("visits").toString()
+                        else -> "[]"
+                    }
+                    val dt = h.optString("date")
+                    if (dt.isNotBlank()) {
+                        dao.upsertReport(
+                            DailyReportEntity(
+                                0L, dt, h.optString("dayName", DomainLogic.getArabicDayName(dt)),
+                                h.optString("teamLeader"), h.optString("technician"), h.optString("secondTechnician"),
+                                h.optString("driverName"), h.optString("vehicleNumber"), h.optString("guard"),
+                                h.optString("departureTime"), h.optString("returnTime"), "",
+                                o.optString("signatureBase64", o.optString("signature")), visitsStr
+                            )
                         )
-                    )
+                        importedCount++
+                    }
                 }
             }
 
-            root.optJSONArray("leaves")?.let { arr ->
+            dataNode.optJSONObject("shifts")?.let { shiftsObj ->
+                shiftsObj.keys().forEach { dt ->
+                    val valItem = shiftsObj.opt(dt)
+                    val shName = if (valItem is JSONObject) valItem.optString("type", valItem.optString("name")) else valItem?.toString() ?: ""
+                    if (shName.isNotBlank()) {
+                        dao.upsertShiftDay(ShiftDayEntity(dt, shName, "#72639C", shName.equals("Off", true) || shName.equals("Leave", true)))
+                        importedCount++
+                    }
+                }
+            }
+
+            dataNode.optJSONArray("leaves")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    dao.upsertLeave(LeaveEntity(0L, o.optString("type"), o.optString("date"), o.optDouble("daysCount", 1.0), o.optString("status", "معتمد"), o.optString("timeFrom"), o.optString("timeTo"), o.optString("reason")))
+                    dao.upsertLeave(LeaveEntity(0L, o.optString("type"), o.optString("date"), o.optDouble("daysCount", o.optDouble("days", 1.0)), o.optString("status", "معتمد"), o.optString("timeFrom"), o.optString("timeTo"), o.optString("reason")))
+                    importedCount++
                 }
             }
 
-            root.optJSONArray("penalties")?.let { arr ->
+            dataNode.optJSONArray("penalties")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    dao.upsertPenalty(PenaltyEntity(0L, o.optString("type"), o.optString("status"), o.optString("date"), o.optString("time"), o.optDouble("days"), o.optDouble("amount"), o.optString("refNumber"), "", o.optString("reason")))
+                    dao.upsertPenalty(PenaltyEntity(0L, o.optString("type"), o.optString("status", "ساري"), o.optString("date"), o.optString("time"), o.optDouble("days"), o.optDouble("amount"), o.optString("refNumber", o.optString("ref")), "", o.optString("reason")))
+                    importedCount++
                 }
             }
 
-            Toast.makeText(context, "تم استيراد النسخة الاحتياطية بنجاح!", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "تم استيراد ($importedCount) سجل بنجاح!", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(context, "ملف النسخة غير صالح: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "تعذر قراءة الملف: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -128,14 +157,15 @@ object BackupManager {
 
     suspend fun importDictsJson(context: Context, uri: Uri, settingsStore: SettingsStore, currentSettings: UserSettings) {
         try {
-            val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return
-            val obj = JSONObject(text)
-            val mObj = obj.optJSONObject("machines")?.toString() ?: currentSettings.machinesDictJson
-            val fArr = obj.optJSONArray("faults")?.toString() ?: currentSettings.faultsDictJson
+            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return
+            val obj = JSONObject(raw.trim().removePrefix("\uFEFF"))
+            val rootNode = obj.optJSONObject("db") ?: obj
+            val mObj = rootNode.optJSONObject("machines")?.toString() ?: currentSettings.machinesDictJson
+            val fArr = rootNode.optJSONArray("faults")?.toString() ?: currentSettings.faultsDictJson
             settingsStore.saveSettings(currentSettings.copy(machinesDictJson = mObj, faultsDictJson = fArr))
-            Toast.makeText(context, "تم استيراد قواميس الماكينات والأعطال بنجاح!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "تم استيراد القواميس بنجاح!", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
-            Toast.makeText(context, "خطأ في قراءة ملف القواميس: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "خطأ في ملف القواميس: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 

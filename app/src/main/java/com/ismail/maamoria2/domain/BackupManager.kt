@@ -78,30 +78,100 @@ object BackupManager {
                 reader.isLenient = true
 
                 val dao = db.appDao()
-                var count = 0
-                var updatedSettings = currentSettings
+                var repsCount = 0
+                var machinesCount = 0
+                var faultsCount = 0
+                var shiftsCount = 0
+                var othersCount = 0
 
-                fun readJsonValueAsString(r: JsonReader): String {
-                    return when (r.peek()) {
-                        JsonToken.STRING -> r.nextString()
-                        JsonToken.NUMBER -> r.nextString()
-                        JsonToken.BOOLEAN -> r.nextBoolean().toString()
-                        JsonToken.NULL -> { r.nextNull(); "" }
-                        else -> { r.skipValue(); "" }
-                    }
+                var updatedSettings = currentSettings
+                val mergedMachines = try { JSONObject(currentSettings.machinesDictJson) } catch (_: Exception) { JSONObject() }
+                val mergedFaultsSet = mutableSetOf<String>().apply {
+                    try {
+                        val arr = JSONArray(currentSettings.faultsDictJson)
+                        for (i in 0 until arr.length()) add(arr.getString(i))
+                    } catch (_: Exception) { }
                 }
 
-                fun readObjectToMap(r: JsonReader): Map<String, String> {
+                fun readVal(r: JsonReader): String = when (r.peek()) {
+                    JsonToken.STRING, JsonToken.NUMBER -> r.nextString()
+                    JsonToken.BOOLEAN -> r.nextBoolean().toString()
+                    JsonToken.NULL -> { r.nextNull(); "" }
+                    else -> { r.skipValue(); "" }
+                }
+
+                fun readMap(r: JsonReader): Map<String, String> {
                     val map = mutableMapOf<String, String>()
                     r.beginObject()
                     while (r.hasNext()) {
                         val k = r.nextName()
                         if (r.peek() == JsonToken.BEGIN_OBJECT || r.peek() == JsonToken.BEGIN_ARRAY) r.skipValue()
-                        else map[k] = readJsonValueAsString(r)
+                        else map[k] = readVal(r)
                     }
                     r.endObject()
                     return map
                 }
+                fun parseMachinesNode(r: JsonReader) {
+                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                        r.beginObject()
+                        while (r.hasNext()) {
+                            val rawKey = r.nextName()
+                            val cleanCode = DomainLogic.normalizeCode(rawKey)
+                            if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                val m = readMap(r)
+                                val nm = m["name"] ?: m["machineName"] ?: m["title"] ?: ""
+                                if (cleanCode.isNotBlank() && nm.isNotBlank()) { mergedMachines.put(cleanCode, nm); machinesCount++ }
+                            } else {
+                                val nm = readVal(r).trim()
+                                if (cleanCode.isNotBlank() && nm.isNotBlank()) { mergedMachines.put(cleanCode, nm); machinesCount++ }
+                            }
+                        }
+                        r.endObject()
+                    } else if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                        r.beginArray()
+                        while (r.hasNext()) {
+                            if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                val m = readMap(r)
+                                val code = DomainLogic.normalizeCode(m["code"] ?: m["machineNumber"] ?: m["number"] ?: m["id"] ?: "")
+                                val nm = (m["name"] ?: m["machineName"] ?: m["title"] ?: "").trim()
+                                if (code.isNotBlank() && nm.isNotBlank()) { mergedMachines.put(code, nm); machinesCount++ }
+                            } else r.skipValue()
+                        }
+                        r.endArray()
+                    } else if (r.peek() == JsonToken.STRING) {
+                        try {
+                            val obj = JSONObject(r.nextString())
+                            obj.keys().forEach { k ->
+                                val c = DomainLogic.normalizeCode(k)
+                                val v = obj.optString(k).trim()
+                                if (c.isNotBlank() && v.isNotBlank()) { mergedMachines.put(c, v); machinesCount++ }
+                            }
+                        } catch (_: Exception) { }
+                    } else r.skipValue()
+                }
+
+                fun parseFaultsNode(r: JsonReader) {
+                    if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                        r.beginArray()
+                        while (r.hasNext()) {
+                            val f = if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                val m = readMap(r)
+                                m["name"] ?: m["title"] ?: m["fault"] ?: ""
+                            } else readVal(r)
+                            if (f.trim().isNotBlank() && mergedFaultsSet.add(f.trim())) faultsCount++
+                        }
+                        r.endArray()
+                    } else if (r.peek() == JsonToken.STRING) {
+                        try {
+                            val arr = JSONArray(r.nextString())
+                            for (i in 0 until arr.length()) {
+                                val f = arr.optString(i).trim()
+                                if (f.isNotBlank() && mergedFaultsSet.add(f)) faultsCount++
+                            }
+                        } catch (_: Exception) { }
+                    } else r.skipValue()
+                }
+
                 suspend fun parseReportsArray(r: JsonReader) {
                     r.beginArray()
                     while (r.hasNext()) {
@@ -115,19 +185,28 @@ object BackupManager {
 
                         while (r.hasNext()) {
                             when (val key = r.nextName()) {
-                                "header" -> if (r.peek() == JsonToken.BEGIN_OBJECT) headerMap = readObjectToMap(r) else r.skipValue()
+                                "header" -> if (r.peek() == JsonToken.BEGIN_OBJECT) headerMap = readMap(r) else r.skipValue()
                                 "visits" -> {
                                     if (r.peek() == JsonToken.BEGIN_ARRAY) {
                                         val vArr = JSONArray()
                                         r.beginArray()
                                         while (r.hasNext()) {
                                             if (r.peek() == JsonToken.BEGIN_OBJECT) {
-                                                val vm = readObjectToMap(r)
+                                                val vm = readMap(r)
+                                                val mCode = DomainLogic.normalizeCode(vm["machineNumber"] ?: vm["code"] ?: "")
+                                                val mName = vm["machineName"] ?: vm["name"] ?: ""
+                                                val fName = vm["visitType"] ?: vm["fault"] ?: ""
+                                                if (mCode.isNotBlank() && mName.isNotBlank() && !mergedMachines.has(mCode)) {
+                                                    mergedMachines.put(mCode, mName); machinesCount++
+                                                }
+                                                fName.split("+").map { it.trim() }.filter { it.isNotBlank() }.forEach {
+                                                    if (mergedFaultsSet.add(it)) faultsCount++
+                                                }
                                                 vArr.put(JSONObject().apply {
                                                     put("id", vm["id"] ?: System.nanoTime().toString())
-                                                    put("machineNumber", vm["machineNumber"] ?: vm["code"] ?: "")
-                                                    put("machineName", vm["machineName"] ?: vm["name"] ?: "")
-                                                    put("visitType", vm["visitType"] ?: vm["fault"] ?: "")
+                                                    put("machineNumber", mCode)
+                                                    put("machineName", mName)
+                                                    put("visitType", fName)
                                                     put("startTime", vm["startTime"] ?: "")
                                                     put("endTime", vm["endTime"] ?: "")
                                                     put("notes", vm["notes"] ?: "")
@@ -138,10 +217,10 @@ object BackupManager {
                                         visitsStr = vArr.toString()
                                     } else r.skipValue()
                                 }
-                                "visitsJson" -> visitsStr = readJsonValueAsString(r)
-                                "signature", "signatureBase64" -> sig = readJsonValueAsString(r)
-                                "shiftId" -> shiftId = readJsonValueAsString(r)
-                                else -> flatMap[key] = readJsonValueAsString(r)
+                                "visitsJson" -> visitsStr = readVal(r)
+                                "signature", "signatureBase64" -> sig = readVal(r)
+                                "shiftId" -> shiftId = readVal(r)
+                                else -> flatMap[key] = readVal(r)
                             }
                         }
                         r.endObject()
@@ -157,52 +236,69 @@ object BackupManager {
                                     src["departureTime"] ?: "", src["returnTime"] ?: "", shiftId, sig, visitsStr
                                 )
                             )
-                            count++
+                            repsCount++
                         }
                     }
                     r.endArray()
                 }
+                fun normalizeShiftLabel(raw: String): String = when (raw.trim().lowercase()) {
+                    "morning", "morning shift" -> "Morning Shift"
+                    "day", "day shift" -> "Day Shift"
+                    "night", "night shift" -> "Night"
+                    "off" -> "Off"
+                    "leave" -> "Leave"
+                    else -> raw.trim()
+                }
 
-                suspend fun parseDbNode(r: JsonReader) {
+                suspend fun parseShiftsNode(r: JsonReader) {
+                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                        r.beginObject()
+                        while (r.hasNext()) {
+                            val dt = r.nextName()
+                            val rawSh = if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                val sm = readMap(r)
+                                sm["shiftType"] ?: sm["type"] ?: sm["name"] ?: sm["shiftId"] ?: ""
+                            } else readVal(r)
+                            val shName = normalizeShiftLabel(rawSh)
+                            if (dt.isNotBlank() && shName.isNotBlank()) {
+                                dao.upsertShiftDay(ShiftDayEntity(dt, shName, "#72639C", shName.equals("Off", true) || shName.equals("Leave", true)))
+                                shiftsCount++
+                            }
+                        }
+                        r.endObject()
+                    } else if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                        r.beginArray()
+                        while (r.hasNext()) {
+                            if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                val sm = readMap(r)
+                                val dt = sm["date"] ?: ""
+                                val rawSh = sm["shiftType"] ?: sm["type"] ?: sm["name"] ?: sm["shiftId"] ?: ""
+                                val shName = normalizeShiftLabel(rawSh)
+                                if (dt.isNotBlank() && shName.isNotBlank()) {
+                                    dao.upsertShiftDay(ShiftDayEntity(dt, shName, "#72639C", shName.equals("Off", true) || shName.equals("Leave", true)))
+                                    shiftsCount++
+                                }
+                            } else r.skipValue()
+                        }
+                        r.endArray()
+                    } else r.skipValue()
+                }
+                suspend fun parseContainerObject(r: JsonReader) {
                     r.beginObject()
                     while (r.hasNext()) {
                         when (r.nextName()) {
+                            "db", "data" -> if (r.peek() == JsonToken.BEGIN_OBJECT) parseContainerObject(r) else r.skipValue()
                             "reports" -> if (r.peek() == JsonToken.BEGIN_ARRAY) parseReportsArray(r) else r.skipValue()
-                            "machines" -> if (r.peek() == JsonToken.BEGIN_OBJECT) {
-                                val m = readObjectToMap(r)
-                                val obj = JSONObject(updatedSettings.machinesDictJson)
-                                m.forEach { (k, v) -> obj.put(k, v); count++ }
-                                updatedSettings = updatedSettings.copy(machinesDictJson = obj.toString())
-                            } else r.skipValue()
-                            "faults" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
-                                val arr = JSONArray(updatedSettings.faultsDictJson)
-                                r.beginArray()
-                                while (r.hasNext()) { arr.put(readJsonValueAsString(r)); count++ }
-                                r.endArray()
-                                updatedSettings = updatedSettings.copy(faultsDictJson = arr.toString())
-                            } else r.skipValue()
-                            "shifts" -> if (r.peek() == JsonToken.BEGIN_OBJECT) {
-                                r.beginObject()
-                                while (r.hasNext()) {
-                                    val dt = r.nextName()
-                                    val shName = if (r.peek() == JsonToken.BEGIN_OBJECT) {
-                                        val sm = readObjectToMap(r)
-                                        sm["type"] ?: sm["name"] ?: ""
-                                    } else readJsonValueAsString(r)
-                                    if (shName.isNotBlank()) {
-                                        dao.upsertShiftDay(ShiftDayEntity(dt, shName, "#72639C", shName.equals("Off", true) || shName.equals("Leave", true)))
-                                        count++
-                                    }
-                                }
-                                r.endObject()
-                            } else r.skipValue()
+                            "machines", "machinesDict", "machinesDictJson" -> parseMachinesNode(r)
+                            "faults", "faultsDict", "faultsDictJson" -> parseFaultsNode(r)
+                            "shifts", "shiftDays", "calendar" -> parseShiftsNode(r)
                             "leaves" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
                                 r.beginArray()
                                 while (r.hasNext()) {
                                     if (r.peek() == JsonToken.BEGIN_OBJECT) {
-                                        val lm = readObjectToMap(r)
+                                        val lm = readMap(r)
                                         dao.upsertLeave(LeaveEntity(0L, lm["type"] ?: "سنوية", lm["date"] ?: "", (lm["daysCount"] ?: lm["days"] ?: "1").toDoubleOrNull() ?: 1.0, lm["status"] ?: "معتمد", lm["timeFrom"] ?: "", lm["timeTo"] ?: "", lm["reason"] ?: ""))
-                                        count++
+                                        othersCount++
                                     } else r.skipValue()
                                 }
                                 r.endArray()
@@ -211,45 +307,68 @@ object BackupManager {
                                 r.beginArray()
                                 while (r.hasNext()) {
                                     if (r.peek() == JsonToken.BEGIN_OBJECT) {
-                                        val pm = readObjectToMap(r)
+                                        val pm = readMap(r)
                                         dao.upsertPenalty(PenaltyEntity(0L, pm["type"] ?: "جزاء", pm["status"] ?: "ساري", pm["date"] ?: "", pm["time"] ?: "", (pm["days"] ?: "0").toDoubleOrNull() ?: 0.0, (pm["amount"] ?: "0").toDoubleOrNull() ?: 0.0, pm["refNumber"] ?: pm["ref"] ?: "", "", pm["reason"] ?: ""))
-                                        count++
+                                        othersCount++
                                     } else r.skipValue()
                                 }
                                 r.endArray()
+                            } else r.skipValue()
+                            "engineers", "engineerVisits" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                r.beginArray()
+                                while (r.hasNext()) {
+                                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                        val em = readMap(r)
+                                        dao.upsertEngineerVisit(EngineerVisitEntity(0L, em["date"] ?: "", em["engineerName"] ?: em["name"] ?: "", em["roleOrCompany"] ?: em["role"] ?: "", em["machineNumber"] ?: "", em["timeFrom"] ?: "", em["timeTo"] ?: "", em["notes"] ?: ""))
+                                        othersCount++
+                                    } else r.skipValue()
+                                }
+                                r.endArray()
+                            } else r.skipValue()
+                            "incidents" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                r.beginArray()
+                                while (r.hasNext()) {
+                                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                        val im = readMap(r)
+                                        dao.upsertIncident(IncidentEntity(0L, im["date"] ?: "", im["time"] ?: "", im["kind"] ?: "حدث", im["severity"] ?: "عادية", im["placeOrMachine"] ?: "", im["description"] ?: "", im["actionTaken"] ?: ""))
+                                        othersCount++
+                                    } else r.skipValue()
+                                }
+                                r.endArray()
+                            } else r.skipValue()
+                            "settings", "prefs" -> if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                r.beginObject()
+                                while (r.hasNext()) {
+                                    when (r.nextName()) {
+                                        "machinesDictJson", "machines" -> parseMachinesNode(r)
+                                        "faultsDictJson", "faults" -> parseFaultsNode(r)
+                                        "ownerName" -> updatedSettings = updatedSettings.copy(ownerName = readVal(r).ifBlank { updatedSettings.ownerName })
+                                        "empCode" -> updatedSettings = updatedSettings.copy(empCode = readVal(r).ifBlank { updatedSettings.empCode })
+                                        "empDept" -> updatedSettings = updatedSettings.copy(empDept = readVal(r).ifBlank { updatedSettings.empDept })
+                                        "empBranch" -> updatedSettings = updatedSettings.copy(empBranch = readVal(r).ifBlank { updatedSettings.empBranch })
+                                        "annualQuota" -> updatedSettings = updatedSettings.copy(annualQuota = readVal(r).toIntOrNull() ?: updatedSettings.annualQuota)
+                                        "casualQuota" -> updatedSettings = updatedSettings.copy(casualQuota = readVal(r).toIntOrNull() ?: updatedSettings.casualQuota)
+                                        else -> r.skipValue()
+                                    }
+                                }
+                                r.endObject()
                             } else r.skipValue()
                             else -> r.skipValue()
                         }
                     }
                     r.endObject()
                 }
-
-                reader.beginObject()
-                while (reader.hasNext()) {
-                    when (reader.nextName()) {
-                        "db", "data" -> if (reader.peek() == JsonToken.BEGIN_OBJECT) parseDbNode(reader) else reader.skipValue()
-                        "reports" -> if (reader.peek() == JsonToken.BEGIN_ARRAY) parseReportsArray(reader) else reader.skipValue()
-                        "settings", "prefs" -> if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                            val sm = readObjectToMap(reader)
-                            updatedSettings = updatedSettings.copy(
-                                ownerName = sm["ownerName"]?.takeIf { it.isNotBlank() } ?: updatedSettings.ownerName,
-                                empCode = sm["empCode"]?.takeIf { it.isNotBlank() } ?: updatedSettings.empCode,
-                                empDept = sm["empDept"]?.takeIf { it.isNotBlank() } ?: updatedSettings.empDept,
-                                empBranch = sm["empBranch"]?.takeIf { it.isNotBlank() } ?: updatedSettings.empBranch,
-                                annualQuota = sm["annualQuota"]?.toIntOrNull() ?: updatedSettings.annualQuota,
-                                casualQuota = sm["casualQuota"]?.toIntOrNull() ?: updatedSettings.casualQuota,
-                                machinesDictJson = sm["machinesDictJson"]?.takeIf { it.isNotBlank() } ?: updatedSettings.machinesDictJson,
-                                faultsDictJson = sm["faultsDictJson"]?.takeIf { it.isNotBlank() } ?: updatedSettings.faultsDictJson
-                            )
-                        } else reader.skipValue()
-                        else -> reader.skipValue()
-                    }
-                }
-                reader.endObject()
+                parseContainerObject(reader)
                 reader.close()
 
+                val finalFaultsArr = JSONArray().apply { mergedFaultsSet.forEach { put(it) } }
+                updatedSettings = updatedSettings.copy(
+                    machinesDictJson = mergedMachines.toString(),
+                    faultsDictJson = finalFaultsArr.toString()
+                )
                 settingsStore.saveSettings(updatedSettings)
-                "تم استيراد ($count) عنصر بنجاح من النسخة الاحتياطية!"
+
+                "تم الاستيراد بنجاح: $repsCount تقرير | $machinesCount ماكينة | $faultsCount عطل | $shiftsCount شيفت | $othersCount أخرى"
             } catch (e: Exception) {
                 "فشل الاستيراد: ${e.message}"
             }

@@ -289,21 +289,20 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                                 if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
                                             }
                                         },
-                                        label = "رقم المكنة", modifier = Modifier.weight(0.85f)
+                                        label = "رقم المكنة", modifier = Modifier.weight(0.8f)
                                     )
-                                    Box(modifier = Modifier.weight(1.15f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            DarkTextField(
-                                                value = item.machineName,
-                                                onValueChange = { nm -> visits = visits.toMutableList().also { it[index] = item.copy(machineName = nm) } },
-                                                label = "اسم المكنة", modifier = Modifier.weight(1f)
-                                            )
-                                            Box(
-                                                modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(AppSurface2).border(1.dp, AppBorder, RoundedCornerShape(9.dp))
-                                                    .clickable { showMachinesMenu = true }.padding(horizontal = 9.dp, vertical = 14.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) { Text("▼", color = TabColorDaily, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                        }
+                                    Box(modifier = Modifier.weight(1.2f)) {
+                                        DarkTextField(
+                                            value = item.machineName,
+                                            onValueChange = { nm -> visits = visits.toMutableList().also { it[index] = item.copy(machineName = nm) } },
+                                            label = "اسم المكنة",
+                                            trailingIcon = {
+                                                TextButton(onClick = { showMachinesMenu = true }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp)) {
+                                                    Text("▼", color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
                                         DropdownMenu(
                                             expanded = showMachinesMenu,
                                             onDismissRequest = { showMachinesMenu = false },
@@ -331,18 +330,17 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Box(modifier = Modifier.fillMaxWidth()) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        DarkTextField(
-                                            value = item.visitType,
-                                            onValueChange = { vt -> visits = visits.toMutableList().also { it[index] = item.copy(visitType = vt) } },
-                                            label = "الزيارة / العطل", modifier = Modifier.weight(1f)
-                                        )
-                                        Box(
-                                            modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(AppSurface2).border(1.dp, AppBorder, RoundedCornerShape(9.dp))
-                                                .clickable { showFaultsMenu = true }.padding(horizontal = 9.dp, vertical = 14.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) { Text("▼", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                                    }
+                                    DarkTextField(
+                                        value = item.visitType,
+                                        onValueChange = { vt -> visits = visits.toMutableList().also { it[index] = item.copy(visitType = vt) } },
+                                        label = "الزيارة / العطل",
+                                        trailingIcon = {
+                                            TextButton(onClick = { showFaultsMenu = true }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp)) {
+                                                Text("▼", color = Color(0xFFD6B67C), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                     DropdownMenu(
                                         expanded = showFaultsMenu,
                                         onDismissRequest = { showFaultsMenu = false },
@@ -534,9 +532,17 @@ fun SectionCard(title: String, accentColor: Color, trailing: (@Composable () -> 
 }
 
 @Composable
-fun DarkTextField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, readOnly: Boolean = false) {
+fun DarkTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    readOnly: Boolean = false,
+    trailingIcon: (@Composable () -> Unit)? = null
+) {
     OutlinedTextField(
         value = value, onValueChange = onValueChange, label = { Text(label, fontSize = 11.sp) }, readOnly = readOnly, singleLine = true, shape = RoundedCornerShape(11.dp),
+        trailingIcon = trailingIcon,
         colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = AppSurface2, unfocusedContainerColor = AppSurface2, focusedTextColor = AppText, unfocusedTextColor = AppText, focusedBorderColor = MaterialTheme.colorScheme.primary, unfocusedBorderColor = AppBorder),
         modifier = modifier
     )
@@ -545,11 +551,17 @@ fun DarkTextField(value: String, onValueChange: (String) -> Unit, label: String,
 @Composable
 fun TimeWithNowField(value: String, onValueChange: (String) -> Unit, label: String, onNow: () -> Unit, modifier: Modifier = Modifier) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        DarkTextField(value = value, onValueChange = onValueChange, label = label, modifier = Modifier.weight(1f))
-        Box(
-            modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(AppSurface2).border(1.dp, AppBorder, RoundedCornerShape(9.dp)).clickable { onNow() }.padding(horizontal = 8.dp, vertical = 14.dp),
-            contentAlignment = Alignment.Center
-        ) { Text("الآن", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+        DarkTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = label,
+            trailingIcon = {
+                TextButton(onClick = onNow, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) {
+                    Text("الآن", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

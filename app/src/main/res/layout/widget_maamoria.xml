@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="REPLACE_ME"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#19202E"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/tvWidgetDate"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="مأمورية - الشيفتات"
+        android:textColor="#8C97AB"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/tvWidgetToday"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="شيفت اليوم: -"
+        android:textColor="#3D8B74"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvWidgetTomorrow"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="غداً: -"
+        android:textColor="#D5DCE8"
+        android:textSize="12sp" />
+</LinearLayout>

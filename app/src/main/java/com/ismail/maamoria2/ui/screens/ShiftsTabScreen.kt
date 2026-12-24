@@ -215,96 +215,70 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
 
                 if (selectedDate.isNotBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = AppBorder)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("تعديل يوم: $selectedDate", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD6B67C))
-                        MiniActionButton("فتح تقرير اليوم", highlight = true) { onOpenReportDate(selectedDate) }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    val activeNames = shiftsByDate[selectedDate]?.shiftType?.split(" / ")?.map { it.trim() } ?: emptyList()
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        templates.forEach { tpl ->
-                            val isOn = activeNames.contains(tpl.name)
-                            Box(modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(parseHexColorSafe(tpl.colorHex)).clickable { toggleShiftForDate(selectedDate, tpl) }.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                Text((if (isOn) "✓ " else "") + tpl.name, color = Color(0xFF15161E), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
+                  HorizontalDivider(color = AppBorder, modifier = Modifier.padding(vertical = 8.dp))
+                var cycleSequence by remember { mutableStateOf(listOf("Morning Shift", "Morning Shift", "Night", "Night", "Off", "Off")) }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    ExportActionBtn("Excel الشيفتات", BtnExcelColor, Modifier.weight(1f)) {
-                        ExportManager.exportShiftsCsv(context, monthShifts, "shifts-$ymPrefix.csv")
-                    }
-                    ExportActionBtn("مشاركة الملخص", BtnShiftColor, Modifier.weight(1f)) {
-                        ExportManager.shareText(context, "ملخص الشيفتات", "ملخص شيفتات شهر $ymPrefix\nأيام العمل: ${monthStats.first} | صافي الساعات: ${DomainLogic.formatDuration(monthStats.second)}")
-                    }
-                }
-            }
-        }
-
-        item {
-            var tplName by remember { mutableStateOf("") }; var tplStart by remember { mutableStateOf("07:00") }; var tplEnd by remember { mutableStateOf("15:00") }
-            var tplColor by remember { mutableStateOf("#e0af68") }; var tplIsOff by remember { mutableStateOf(false) }
-            var cycleStart by remember { mutableStateOf(DomainLogic.todayIso()) }; var cycleDays by remember { mutableStateOf("30") }
-            var cyclePattern by remember { mutableStateOf("Morning Shift,Morning Shift,Night,Night,Off,Off") }
-
-            SectionCard(title = "قوالب الشيفتات والدورة المتكررة", accentColor = TabColorShifts) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    templates.forEach { t ->
-                        Row(modifier = Modifier.clip(CircleShape).background(AppSurface2).border(1.dp, AppBorder, CircleShape).padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(parseHexColorSafe(t.colorHex)))
-                            Text(t.name, fontSize = 11.sp, color = AppText, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DarkTextField(value = tplName, onValueChange = { tplName = it }, label = "اسم الشيفت", modifier = Modifier.weight(1.3f))
-                    DarkTextField(value = tplStart, onValueChange = { tplStart = it }, label = "البداية", modifier = Modifier.weight(0.85f))
-                    DarkTextField(value = tplEnd, onValueChange = { tplEnd = it }, label = "النهاية", modifier = Modifier.weight(0.85f))
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = tplIsOff, onCheckedChange = { tplIsOff = it })
-                        Text("راحة / إجازة", fontSize = 12.sp, color = AppText)
-                    }
-                    MiniActionButton("حفظ القالب", highlight = true) {
-                        if (tplName.isNotBlank()) scope.launch { dao.upsertShiftTemplate(ShiftTemplateEntity(0L, tplName.trim(), tplStart, tplEnd, 0, tplColor, tplIsOff)); tplName = "" }
-                    }
-                }
-                HorizontalDivider(color = AppBorder, modifier = Modifier.padding(vertical = 8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DarkTextField(value = cycleStart, onValueChange = { cycleStart = it }, label = "بداية الدورة", modifier = Modifier.weight(1f))
                     DarkTextField(value = cycleDays, onValueChange = { cycleDays = it }, label = "عدد الأيام", modifier = Modifier.weight(1f))
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                DarkTextField(value = cyclePattern, onValueChange = { cyclePattern = it }, label = "نمط الدورة (مفصول بفاصلة)", modifier = Modifier.fillMaxWidth())
+                Text("اضغط لإضافة يوم إلى نمط الدورة:", fontSize = 11.sp, color = AppSubtle)
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    templates.forEach { tpl ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(parseHexColorSafe(tpl.colorHex))
+                                .clickable { cycleSequence = cycleSequence + tpl.name }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("+ ${tpl.name}", color = Color(0xFF15161E), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = {
-                        val patternList = cyclePattern.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                        val count = cycleDays.toIntOrNull() ?: 30
-                        if (patternList.isNotEmpty()) {
-                            scope.launch {
-                                val startDt = LocalDate.parse(cycleStart)
-                                for (i in 0 until count) {
-                                    val dt = startDt.plusDays(i.toLong()).toString()
-                                    val shName = patternList[i % patternList.size]
-                                    val tpl = templates.find { it.name.equals(shName, true) }
-                                    dao.upsertShiftDay(ShiftDayEntity(dt, tpl?.name ?: shName, tpl?.colorHex ?: "#72639C", tpl?.isOff ?: false))
-                                }
-                                Toast.makeText(context, "تم تطبيق الدورة بنجاح", Toast.LENGTH_SHORT).show()
+                if (cycleSequence.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        cycleSequence.forEachIndexed { idx, sName ->
+                            val tpl = templates.find { it.name == sName }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(parseHexColorSafe(tpl?.colorHex ?: "#72639C"))
+                                    .clickable { cycleSequence = cycleSequence.filterIndexed { i, _ -> i != idx } }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("${idx + 1}: $sName ✕", color = Color(0xFF15161E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = TabColorShifts, contentColor = AppOuterBg),
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("تطبيق الدورة", fontWeight = FontWeight.Bold) }
-            }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    MiniActionButton("مسح النمط", isDanger = true) { cycleSequence = emptyList() }
+                    Button(
+                        onClick = {
+                            val count = cycleDays.toIntOrNull() ?: 30
+                            if (cycleSequence.isNotEmpty()) {
+                                scope.launch {
+                                    val startDt = LocalDate.parse(cycleStart)
+                                    for (i in 0 until count) {
+                                        val dt = startDt.plusDays(i.toLong()).toString()
+                                        val shName = cycleSequence[i % cycleSequence.size]
+                                        val tpl = templates.find { it.name.equals(shName, true) }
+                                        dao.upsertShiftDay(ShiftDayEntity(dt, tpl?.name ?: shName, tpl?.colorHex ?: "#72639C", tpl?.isOff ?: false))
+                                    }
+                                    com.ismail.maamoria2.widget.MaamoriaWidget.updateAllWidgets(context)
+                                    Toast.makeText(context, "تم تطبيق الدورة بنجاح", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TabColorShifts, contentColor = AppOuterBg),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("تطبيق الدورة", fontWeight = FontWeight.Bold) }
+                }
         }
     }
 }

@@ -1,0 +1,467 @@
+package com.ismail.maamoria2.ui.screens
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ismail.maamoria2.data.*
+import com.ismail.maamoria2.domain.DomainLogic
+import com.ismail.maamoria2.domain.ExportManager
+import com.ismail.maamoria2.domain.NotificationScheduler
+import com.ismail.maamoria2.ui.theme.*
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+
+@Composable
+fun DocsTabScreen(db: AppDatabase) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dao = db.appDao()
+    val allDocs by dao.getAllDocuments().collectAsState(initial = emptyList())
+
+    var title by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(DomainLogic.todayIso()) }
+    var category by remember { mutableStateOf("مستند عمل") }
+    var linkTag by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
+    var catFilter by remember { mutableStateOf("الكل") }
+    val pendingPaths = remember { mutableStateListOf<String>() }
+    var previewImagePath by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
+        uris.forEach { uri ->
+            try {
+                val docsDir = File(context.filesDir, "docs").apply { mkdirs() }
+                val dest = File(docsDir, "doc_${System.nanoTime()}.jpg")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val bmp = BitmapFactory.decodeStream(input)
+                    FileOutputStream(dest).use { out -> bmp?.compress(Bitmap.CompressFormat.JPEG, 82, out) }
+                }
+                if (dest.exists()) pendingPaths.add(dest.absolutePath)
+            } catch (_: Exception) { }
+        }
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            SectionCard(title = "المستندات والصور", accentColor = TabColorDocs) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DarkTextField(value = title, onValueChange = { title = it }, label = "عنوان المستند", modifier = Modifier.weight(1f))
+                    DarkTextField(value = date, onValueChange = { date = it }, label = "التاريخ", modifier = Modifier.weight(1f))
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("مستند عمل", "إجازة / إذن", "عطل / مكنة", "قرار / مخالفة").forEach { cat ->
+                        val active = category == cat
+                        Box(
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                                .background(if (active) TabColorDocs else AppSurface2)
+                                .clickable { category = cat }.padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text(cat, color = if (active) AppOuterBg else AppText, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                DarkTextField(value = linkTag, onValueChange = { linkTag = it }, label = "ربط برقم مكنة أو قرار (اختياري)", modifier = Modifier.fillMaxWidth())
+
+                if (pendingPaths.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("الصفحات المختارة (${pendingPaths.size}):", fontSize = 11.sp, color = AppSubtle)
+                    pendingPaths.forEachIndexed { idx, _ ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(8.dp)).background(AppSurfaceDark).padding(6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("صفحة ${idx + 1}", fontSize = 12.sp, color = AppText)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MiniActionButton("▲") { if (idx > 0) { val t = pendingPaths[idx - 1]; pendingPaths[idx - 1] = pendingPaths[idx]; pendingPaths[idx] = t } }
+                                MiniActionButton("▼") { if (idx < pendingPaths.lastIndex) { val t = pendingPaths[idx + 1]; pendingPaths[idx + 1] = pendingPaths[idx]; pendingPaths[idx] = t } }
+                                MiniActionButton("إزالة", isDanger = true) { pendingPaths.removeAt(idx) }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, TabColorDocs)) {
+                        Text("+ اختيار صور", color = TabColorDocs, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = {
+                            if (title.isBlank()) { Toast.makeText(context, "اكتب عنوان المستند أولاً", Toast.LENGTH_SHORT).show(); return@Button }
+                            scope.launch {
+                                val arr = JSONArray().apply { pendingPaths.forEach { put(it) } }
+                                dao.upsertDocument(DocumentEntity(0L, title.trim(), category, date, linkTag.trim(), arr.toString()))
+                                title = ""; linkTag = ""; pendingPaths.clear()
+                                Toast.makeText(context, "تم حفظ المستند", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TabColorDocs, contentColor = AppOuterBg),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("حفظ المستند", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("الكل", "مستند عمل", "إجازة / إذن", "عطل / مكنة", "قرار / مخالفة").forEach { f ->
+                        MiniActionButton(f, highlight = catFilter == f) { catFilter = f }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                DarkTextField(value = search, onValueChange = { search = it }, label = "بحث في المستندات...", modifier = Modifier.fillMaxWidth())
+            }
+        }
+        val filteredDocs = allDocs.filter { d -> (catFilter == "الكل" || d.category == catFilter) && (search.isBlank() || d.title.contains(search, true) || d.linkTag.contains(search, true) || d.date.contains(search)) }
+        items(filteredDocs, key = { it.id }) { doc ->
+            val paths = remember(doc.fileUrisJson) {
+                val list = mutableListOf<String>()
+                try { val arr = JSONArray(doc.fileUrisJson); for (i in 0 until arr.length()) list.add(arr.getString(i)) } catch (_: Exception) { }
+                list
+            }
+            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(12.dp)).padding(10.dp)) {
+                if (paths.isNotEmpty()) {
+                    val bmp = remember(paths.first()) { BitmapFactory.decodeFile(paths.first()) }
+                    bmp?.let {
+                        Image(bitmap = it.asImageBitmap(), contentDescription = doc.title, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(8.dp)).clickable { previewImagePath = paths.first() })
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                }
+                Text(doc.title, fontWeight = FontWeight.Bold, color = AppText, fontSize = 14.sp)
+                Text("${doc.category} | ${doc.date} | ${paths.size} صورة ${if (doc.linkTag.isNotBlank()) "| ربط: ${doc.linkTag}" else ""}", color = AppSubtle, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (paths.isNotEmpty()) MiniActionButton("معاينة", highlight = true) { previewImagePath = paths.first() }
+                    MiniActionButton("حذف", isDanger = true) { scope.launch { dao.deleteDocument(doc) } }
+                }
+            }
+        }
+    }
+    if (previewImagePath != null) {
+        val bmp = remember(previewImagePath) { BitmapFactory.decodeFile(previewImagePath) }
+        AlertDialog(
+            onDismissRequest = { previewImagePath = null },
+            confirmButton = { TextButton(onClick = { previewImagePath = null }) { Text("إغلاق") } },
+            text = { bmp?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) } }
+        )
+    }
+}
+@Composable
+fun PenaltiesTabScreen(db: AppDatabase) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dao = db.appDao()
+    val allPenalties by dao.getAllPenalties().collectAsState(initial = emptyList())
+
+    var editId by remember { mutableLongStateOf(0L) }
+    var type by remember { mutableStateOf("جزاء") }
+    var status by remember { mutableStateOf("ساري") }
+    var date by remember { mutableStateOf(DomainLogic.todayIso()) }
+    var time by remember { mutableStateOf(DomainLogic.nowTime()) }
+    var days by remember { mutableStateOf("0") }
+    var amount by remember { mutableStateOf("0") }
+    var refNum by remember { mutableStateOf("") }
+    var appealDate by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    var filterType by remember { mutableStateOf("الكل") }
+
+    val activePenalties = allPenalties.filter { it.status != "ملغي" }
+    val yearPrefix = DomainLogic.todayIso().take(4)
+    val totalDays = activePenalties.sumOf { it.days }
+    val totalAmount = activePenalties.sumOf { it.amount }
+    val yearAmount = activePenalties.filter { it.date.startsWith(yearPrefix) }.sumOf { it.amount }
+
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            SectionCard(title = "الجزاءات والخصومات والمخالفات", accentColor = TabColorPenalties, trailing = {
+                MiniActionButton("حفظ السجل", highlight = true) {
+                    scope.launch {
+                        dao.upsertPenalty(PenaltyEntity(editId, type, status, date, time, days.toDoubleOrNull() ?: 0.0, amount.toDoubleOrNull() ?: 0.0, refNum.trim(), appealDate.trim(), reason.trim()))
+                        editId = 0L; days = "0"; amount = "0"; refNum = ""; appealDate = ""; reason = ""
+                        Toast.makeText(context, "تم حفظ السجل", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }) {
+                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppSurfaceDark).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatBox("الأيام", "$totalDays", Modifier.weight(1f))
+                    StatBox("السنة", "$yearAmount ج.م", Modifier.weight(1f))
+                    StatBox("الإجمالي", "$totalAmount ج.م", Modifier.weight(1f))
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("جزاء", "خصم", "مخالفة").forEach { t ->
+                        val active = type == t
+                        Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (active) TabColorPenalties else AppSurface2).clickable { type = t }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                            Text(t, color = if (active) AppText else AppSubtle, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("ساري", "قيد التظلم", "ملغي").forEach { st ->
+                        val active = status == st
+                        Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (active) TabColorPenalties else AppSurface2).clickable { status = st }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                            Text(st, color = if (active) AppText else AppSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DarkTextField(value = date, onValueChange = { date = it }, label = "التاريخ", modifier = Modifier.weight(1f))
+                    TimeWithNowField(value = time, onValueChange = { time = it }, label = "الوقت", onNow = { time = DomainLogic.nowTime() }, modifier = Modifier.weight(1f))
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DarkTextField(value = days, onValueChange = { days = it }, label = "أيام", modifier = Modifier.weight(1f))
+                    DarkTextField(value = amount, onValueChange = { amount = it }, label = "المبلغ (ج.م)", modifier = Modifier.weight(1f))
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DarkTextField(value = refNum, onValueChange = { refNum = it }, label = "رقم القرار / المحضر", modifier = Modifier.weight(1f))
+                    DarkTextField(value = appealDate, onValueChange = { appealDate = it }, label = "تاريخ التظلم", modifier = Modifier.weight(1f))
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                DarkTextField(value = reason, onValueChange = { reason = it }, label = "السبب", modifier = Modifier.fillMaxWidth())
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("الكل", "جزاء", "خصم", "مخالفة").forEach { f -> MiniActionButton(f, highlight = filterType == f) { filterType = f } }
+                Spacer(modifier = Modifier.weight(1f))
+                ExportActionBtn("Excel", BtnExcelColor, Modifier.width(80.dp)) { ExportManager.exportPenaltiesCsv(context, allPenalties) }
+            }
+        }
+        val filtered = allPenalties.filter { filterType == "الكل" || it.type == filterType }
+        items(filtered, key = { it.id }) { p ->
+            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(12.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("${p.date} ${p.time} - ${p.type} (${p.status})", fontWeight = FontWeight.Bold, color = AppText, fontSize = 13.sp)
+                    Text("${p.days} يوم | ${p.amount} ج.م | قرار: ${p.refNumber.ifBlank { "-" }} | ${p.reason}", color = AppSubtle, fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MiniActionButton("تعديل") { editId = p.id; type = p.type; status = p.status; date = p.date; time = p.time; days = p.days.toString(); amount = p.amount.toString(); refNum = p.refNumber; appealDate = p.appealDate; reason = p.reason }
+                    MiniActionButton("حذف", isDanger = true) { scope.launch { dao.deletePenalty(p) } }
+                }
+            }
+        }
+    }
+}
+@Composable
+fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: SettingsStore, onLockNow: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var subSec by remember { mutableStateOf("profile") }
+
+    val upcomingShifts by db.appDao().getShiftsForMonth(DomainLogic.todayIso().take(7)).collectAsState(initial = emptyList())
+
+    var ownerName by remember(settings.ownerName) { mutableStateOf(settings.ownerName) }
+    var empCode by remember(settings.empCode) { mutableStateOf(settings.empCode) }
+    var empDept by remember(settings.empDept) { mutableStateOf(settings.empDept) }
+    var empBranch by remember(settings.empBranch) { mutableStateOf(settings.empBranch) }
+    var annualQuota by remember(settings.annualQuota) { mutableStateOf(settings.annualQuota.toString()) }
+    var casualQuota by remember(settings.casualQuota) { mutableStateOf(settings.casualQuota.toString()) }
+    var pinCode by remember(settings.pinCode) { mutableStateOf(settings.pinCode) }
+    var alertSound by remember(settings.alertSoundEnabled) { mutableStateOf(settings.alertSoundEnabled) }
+    var repeatAlert by remember(settings.repeatMachineAlert) { mutableStateOf(settings.repeatMachineAlert) }
+    var shaveEnabled by remember(settings.shaveEnabled) { mutableStateOf(settings.shaveEnabled) }
+    var shaveTime by remember(settings.shaveTime) { mutableStateOf(settings.shaveTime) }
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(14.dp)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("profile" to "الحساب", "alerts" to "التنبيهات", "dicts" to "القواميس", "backup" to "النسخ").forEach { (k, label) ->
+                val active = subSec == k
+                Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (active) TabColorSettings else Color.Transparent).clickable { subSec = k }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (active) AppOuterBg else AppSubtle)
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            when (subSec) {
+                "profile" -> item {
+                    SectionCard(title = "الحساب والبيانات الشخصية", accentColor = TabColorSettings) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DarkTextField(value = ownerName, onValueChange = { ownerName = it }, label = "اسمك الثابت", modifier = Modifier.weight(1f))
+                            DarkTextField(value = empCode, onValueChange = { empCode = it }, label = "كود الموظف", modifier = Modifier.weight(1f))
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DarkTextField(value = empDept, onValueChange = { empDept = it }, label = "القسم", modifier = Modifier.weight(1f))
+                            DarkTextField(value = empBranch, onValueChange = { empBranch = it }, label = "الفرع", modifier = Modifier.weight(1f))
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DarkTextField(value = annualQuota, onValueChange = { annualQuota = it }, label = "رصيد السنوية", modifier = Modifier.weight(1f))
+                            DarkTextField(value = casualQuota, onValueChange = { casualQuota = it }, label = "رصيد العارضة", modifier = Modifier.weight(1f))
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DarkTextField(value = pinCode, onValueChange = { pinCode = it }, label = "الرقم السري (فارغ = بدون قفل)", modifier = Modifier.fillMaxWidth())
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        settingsStore.saveSettings(settings.copy(ownerName = ownerName.trim(), empCode = empCode.trim(), empDept = empDept.trim(), empBranch = empBranch.trim(), annualQuota = annualQuota.toIntOrNull() ?: 21, casualQuota = casualQuota.toIntOrNull() ?: 7, pinCode = pinCode.trim()))
+                                        Toast.makeText(context, "تم حفظ الإعدادات", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("حفظ الإعدادات", fontWeight = FontWeight.Bold) }
+                            if (pinCode.isNotBlank()) MiniActionButton("قفل الآن", isDanger = true, onClick = onLockNow)
+                        }
+                    }
+                }
+                "alerts" -> item {
+                    SectionCard(title = "التنبيهات والإشعارات", accentColor = TabColorSettings) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("تنبيه حلاقة الذقن مساءً", color = AppText, fontSize = 13.sp)
+                            Switch(checked = shaveEnabled, onCheckedChange = { shaveEnabled = it })
+                        }
+                        DarkTextField(value = shaveTime, onValueChange = { shaveTime = it }, label = "موعد التنبيه (HH:mm)", modifier = Modifier.fillMaxWidth())
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("تفعيل صوت التنبيهات", color = AppText, fontSize = 13.sp)
+                            Switch(checked = alertSound, onCheckedChange = { alertSound = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("تنبيه تكرار أعطال المكن (30 يوم)", color = AppText, fontSize = 13.sp)
+                            Switch(checked = repeatAlert, onCheckedChange = { repeatAlert = it })
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val updated = settings.copy(shaveEnabled = shaveEnabled, shaveTime = shaveTime, alertSoundEnabled = alertSound, repeatMachineAlert = repeatAlert)
+                                        settingsStore.saveSettings(updated)
+                                        NotificationScheduler.scheduleShaveReminders(context, updated, upcomingShifts, showToastMsg = true)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("حفظ التنبيهات", fontWeight = FontWeight.Bold) }
+                            MiniActionButton("اختبار الإشعار") {
+                                DomainLogic.playAlertSound(settings.copy(alertSoundEnabled = true))
+                                NotificationScheduler.showImmediateNotification(context, 79999, "اختبار إشعارات مأمورية", "إشعارات أندرويد تعمل بنجاح الآن!")
+                            }
+                        }
+                    }
+                }
+                "dicts" -> item {
+                    var mBulk by remember { mutableStateOf("") }
+                    var fBulk by remember { mutableStateOf("") }
+                    SectionCard(title = "قواميس الماكينات والأعطال", accentColor = TabColorSettings) {
+                        Text("إضافة ماكينات (صيغة: رقم,اسم في كل سطر):", color = AppSubtle, fontSize = 11.sp)
+                        DarkTextField(value = mBulk, onValueChange = { mBulk = it }, label = "1042,ماكينة صراف البنك", modifier = Modifier.fillMaxWidth())
+                        Spacer(modifier = Modifier.height(6.dp))
+                        MiniActionButton("حفظ الماكينات", highlight = true) {
+                            val obj = try { JSONObject(settings.machinesDictJson) } catch (_: Exception) { JSONObject() }
+                            var added = 0
+                            mBulk.lines().forEach { line ->
+                                val parts = line.split(",", "،", "\t")
+                                if (parts.size >= 2) {
+                                    val code = DomainLogic.normalizeCode(parts[0])
+                                    val nm = parts[1].trim()
+                                    if (code.isNotBlank() && nm.isNotBlank()) { obj.put(code, nm); added++ }
+                                }
+                            }
+                            if (added > 0) {
+                                scope.launch { settingsStore.saveSettings(settings.copy(machinesDictJson = obj.toString())) }
+                                mBulk = ""
+                                Toast.makeText(context, "تم حفظ $added ماكينة", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        HorizontalDivider(color = AppBorder, modifier = Modifier.padding(vertical = 10.dp))
+                        Text("إضافة أعطال شائعة (عطل في كل سطر):", color = AppSubtle, fontSize = 11.sp)
+                        DarkTextField(value = fBulk, onValueChange = { fBulk = it }, label = "صيانة دورية\nتغيير كارت", modifier = Modifier.fillMaxWidth())
+                        Spacer(modifier = Modifier.height(6.dp))
+                        MiniActionButton("حفظ الأعطال", highlight = true) {
+                            val arr = try { JSONArray(settings.faultsDictJson) } catch (_: Exception) { JSONArray() }
+                            val existing = (0 until arr.length()).map { arr.getString(it) }.toMutableSet()
+                            var added = 0
+                            fBulk.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach {
+                                if (existing.add(it)) { arr.put(it); added++ }
+                            }
+                            if (added > 0) {
+                                scope.launch { settingsStore.saveSettings(settings.copy(faultsDictJson = arr.toString())) }
+                                fBulk = ""
+                                Toast.makeText(context, "تم حفظ $added عطل", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+                "backup" -> item {
+                    val allReports by db.appDao().getAllReports().collectAsState(initial = emptyList())
+                    SectionCard(title = "النسخ الاحتياطي والاستعادة", accentColor = TabColorSettings) {
+                        Text("إجمالي التقارير المحفوظة محلياً: ${allReports.size}", color = AppSubtle, fontSize = 12.sp)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { ExportManager.exportReportsCsv(context, allReports, "Maamoria_Backup_${DomainLogic.todayIso()}.csv") },
+                            colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("تصدير نسخة احتياطية شاملة", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GlobalSearchDialog(db: AppDatabase, onDismiss: () -> Unit) {
+    val allReports by db.appDao().getAllReports().collectAsState(initial = emptyList())
+    val allDocs by db.appDao().getAllDocuments().collectAsState(initial = emptyList())
+    val allPenalties by db.appDao().getAllPenalties().collectAsState(initial = emptyList())
+    var query by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppSurface,
+        title = { Text("بحث شامل في السجل", color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DarkTextField(value = query, onValueChange = { query = it }, label = "ابحث برقم مكنة، تاريخ، اسم، قرار...", modifier = Modifier.fillMaxWidth())
+                if (query.isNotBlank()) {
+                    val repMatches = allReports.filter { it.date.contains(query, true) || it.visitsJson.contains(query, true) || it.teamLeader.contains(query, true) }
+                    val docMatches = allDocs.filter { it.title.contains(query, true) || it.linkTag.contains(query, true) }
+                    val penMatches = allPenalties.filter { it.reason.contains(query, true) || it.refNumber.contains(query, true) }
+
+                    Text("التقارير المطابقة: ${repMatches.size}", color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    repMatches.take(3).forEach { Text("• ${it.date} (${it.teamLeader})", color = AppText, fontSize = 11.sp) }
+
+                    Text("المستندات المطابقة: ${docMatches.size}", color = TabColorDocs, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    docMatches.take(3).forEach { Text("• ${it.title} (${it.date})", color = AppText, fontSize = 11.sp) }
+
+                    Text("الجزاءات المطابقة: ${penMatches.size}", color = TabColorPenalties, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    penMatches.take(3).forEach { Text("• ${it.type} - ${it.reason} (${it.date})", color = AppText, fontSize = 11.sp) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق", color = TabColorDaily) } }
+    )
+}

@@ -81,7 +81,6 @@ object ExportManager {
         }
         context.startActivity(Intent.createChooser(intent, title))
     }
-
     fun exportDailyReportPdf(context: Context, report: DailyReportEntity) {
         val pdf = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
@@ -111,7 +110,7 @@ object ExportManager {
         }
         val whiteHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 10.5f
+            textSize = 10f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
@@ -161,7 +160,7 @@ object ExportManager {
         canvas.drawText("تفاصيل الماكينات والأعطال (${visits.size})", rightX, y, boldPaint)
         y += 8f
 
-        val colWidths = listOf(28f, 95f, 65f, 125f, 48f, 48f, 116f)
+        val colWidths = listOf(24f, 118f, 52f, 120f, 44f, 44f, 123f)
         val headers = listOf("م", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")
 
         fillPaint.color = navyColor
@@ -183,10 +182,6 @@ object ExportManager {
             y += 26f
         } else {
             visits.forEachIndexed { idx, v ->
-                if (idx % 2 == 1) {
-                    fillPaint.color = Color.parseColor("#F6F8FB")
-                    canvas.drawRect(leftX, y, rightX, y + 24f, fillPaint)
-                }
                 val cells = listOf(
                     "${idx + 1}",
                     v.machineName.ifBlank { "-" },
@@ -196,16 +191,33 @@ object ExportManager {
                     v.endTime.ifBlank { "-" },
                     v.notes.ifBlank { "-" }
                 )
+                val rowH = 28f
+                if (idx % 2 == 1) {
+                    fillPaint.color = Color.parseColor("#F6F8FB")
+                    canvas.drawRect(leftX, y, rightX, y + rowH, fillPaint)
+                }
                 curX = rightX
                 cells.forEachIndexed { i, cellVal ->
                     val w = colWidths[i]
-                    canvas.drawRect(curX - w, y, curX, y + 24f, linePaint)
+                    canvas.drawRect(curX - w, y, curX, y + rowH, linePaint)
                     textPaint.textAlign = Paint.Align.CENTER
-                    val clipped = if (cellVal.length > 22) cellVal.take(20) + ".." else cellVal
-                    canvas.drawText(clipped, curX - w / 2f, y + 16f, textPaint)
+                    textPaint.textSize = 9.2f
+                    val maxTextW = w - 6f
+                    val count = textPaint.breakText(cellVal, true, maxTextW, null)
+                    if (count >= cellVal.length) {
+                        canvas.drawText(cellVal, curX - w / 2f, y + 18f, textPaint)
+                    } else {
+                        val line1 = cellVal.substring(0, count)
+                        val rest = cellVal.substring(count).trim()
+                        val count2 = textPaint.breakText(rest, true, maxTextW, null)
+                        val line2 = if (count2 >= rest.length) rest else rest.substring(0, count2) + ".."
+                        canvas.drawText(line1, curX - w / 2f, y + 12f, textPaint)
+                        canvas.drawText(line2, curX - w / 2f, y + 23f, textPaint)
+                    }
+                    textPaint.textSize = 10.5f
                     curX -= w
                 }
-                y += 24f
+                y += rowH
             }
         }
         if (report.signatureBase64.isNotBlank()) {

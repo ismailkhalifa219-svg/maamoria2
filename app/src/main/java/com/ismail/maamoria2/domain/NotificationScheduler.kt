@@ -1,0 +1,139 @@
+package com.ismail.maamoria2.domain
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.ismail.maamoria2.MainActivity
+import com.ismail.maamoria2.data.ShiftDayEntity
+import com.ismail.maamoria2.data.UserSettings
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+class AlertReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val title = intent.getStringExtra("title") ?: "تنبيه مأمورية"
+        val body = intent.getStringExtra("body") ?: "تذكير بموعد العمل"
+        val id = intent.getIntExtra("id", 71001)
+        NotificationScheduler.showImmediateNotification(context, id, title, body)
+    }
+}
+
+object NotificationScheduler {
+    private const val CHANNEL_ID = "maamoria_alerts"
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "تنبيهات مأمورية",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "تذكير أيام العمل والتنبيهات الهامة"
+                enableVibration(true)
+            }
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    fun showImmediateNotification(context: Context, id: Int, title: String, body: String) {
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            Toast.makeText(context, "يرجى السماح بالإشعارات من إعدادات الهاتف", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pendingTap = PendingIntent.getActivity(
+            context, id, tapIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingTap)
+
+        NotificationManagerCompat.from(context).notify(id, builder.build())
+    }
+
+    fun scheduleShaveReminders(
+        context: Context,
+        settings: UserSettings,
+        upcomingShifts: List<ShiftDayEntity>,
+        showToastMsg: Boolean = false
+    ) {
+        ensureChannel(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+        // إلغاء التنبيهات القديمة
+        for (i in 1..30) {
+            val cancelIntent = Intent(context, AlertReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context, 71000 + i, cancelIntent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pi != null) alarmManager.cancel(pi)
+        }
+
+        if (!settings.shaveEnabled) {
+            if (showToastMsg) Toast.makeText(context, "تم إيقاف تنبيه حلاقة الذقن", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val parts = settings.shaveTime.split(":")
+        val hour = parts.getOrNull(0)?.toIntOrNull() ?: 20
+        val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        val targetTime = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+
+        val today = LocalDate.now()
+        val nowMillis = System.currentTimeMillis()
+        var scheduledCount = 0
+
+        for (offset in 1..30) {
+            val workDate = today.plusDays(offset.toLong())
+            val workIso = workDate.toString()
+            val shift = upcomingShifts.find { it.date == workIso }
+            if (shift != null && !shift.isOff) {
+                val triggerDt = LocalDateTime.of(workDate.minusDays(1), targetTime)
+                val triggerMillis = triggerDt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                if (triggerMillis > nowMillis + 5000) {
+                    val intent = Intent(context, AlertReceiver::class.java).apply {
+                        putExtra("id", 71000 + offset)
+                        putExtra("title", "تذكير قبل يوم العمل")
+                        putExtra("body", "موعد حلاقة الذقن استعداداً ليوم العمل غداً ($workIso)")
+                    }
+                    val pi = PendingIntent.getBroadcast(
+                        context, 71000 + offset, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                    scheduledCount++
+                }
+            }
+        }
+
+        if (showToastMsg) {
+            val msg = if (scheduledCount > 0) "تمت جدولة $scheduledCount إشعار بنجاح"
+            else "تم الحفظ (لا توجد أيام عمل مجدولة في تقويم Shifts خلال 30 يوماً)"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+}

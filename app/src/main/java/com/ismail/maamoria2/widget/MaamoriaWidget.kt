@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Bundle
 import android.widget.RemoteViews
 import com.ismail.maamoria2.MainActivity
 import com.ismail.maamoria2.R
@@ -28,6 +29,11 @@ import java.time.temporal.TemporalAdjusters
 class MaamoriaWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        updateAllWidgets(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
         updateAllWidgets(context)
     }
 
@@ -53,13 +59,20 @@ class MaamoriaWidget : AppWidgetProvider() {
                     }
                 } catch (_: Exception) { }
 
-                val bmp = renderCalendarBitmap(today, startOfWeek, shiftsMap)
                 val launchIntent = Intent(context, MainActivity::class.java)
                 val pendingIntent = PendingIntent.getActivity(
                     context, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
 
+                val density = context.resources.displayMetrics.density
                 for (id in appWidgetIds) {
+                    val opts = appWidgetManager.getAppWidgetOptions(id)
+                    val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300).coerceAtLeast(220)
+                    val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 260).coerceAtLeast(180)
+                    val wPx = (wDp * density).toInt()
+                    val hPx = (hDp * density).toInt()
+
+                    val bmp = renderCalendarBitmap(wPx, hPx, density, today, startOfWeek, shiftsMap)
                     val views = RemoteViews(context.packageName, R.layout.widget_maamoria)
                     views.setImageViewBitmap(R.id.ivWidgetCalendar, bmp)
                     views.setOnClickPendingIntent(R.id.widgetRoot, pendingIntent)
@@ -68,37 +81,37 @@ class MaamoriaWidget : AppWidgetProvider() {
             }
         }
         private fun renderCalendarBitmap(
+            w: Int,
+            h: Int,
+            density: Float,
             today: LocalDate,
             startSaturday: LocalDate,
             shiftsMap: Map<String, ShiftDayEntity>
         ): Bitmap {
-            val w = 720
-            val h = 760
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
 
-            // خلفية داكنة شفافة بنسبة 78% مطابقة للصورة
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(198, 18, 26, 33)
+                color = Color.argb(195, 18, 26, 33)
                 style = Paint.Style.FILL
             }
-            canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 34f, 34f, bgPaint)
+            canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 16f * density, 16f * density, bgPaint)
 
             val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#CBD5E1")
-                textSize = 26f
+                textSize = 11.5f * density
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             val dayNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 27f
+                textSize = 12.5f * density
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             val todayNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#0F172A")
-                textSize = 26f
+                textSize = 12f * density
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
@@ -106,40 +119,42 @@ class MaamoriaWidget : AppWidgetProvider() {
                 color = Color.WHITE
                 style = Paint.Style.FILL
             }
-            val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-            }
+            val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
             val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 20f
+                textSize = 9.2f * density
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
 
-            val colW = (w - 32f) / 7f
+            val padX = 8f * density
+            val colW = (w - padX * 2f) / 7f
             val daysHeader = listOf("S", "M", "T", "W", "T", "F", "S")
+            val headerY = 20f * density
             for (c in 0 until 7) {
-                val cx = 16f + colW * c + colW / 2f
-                canvas.drawText(daysHeader[c], cx, 46f, headerPaint)
+                val cx = padX + colW * c + colW / 2f
+                canvas.drawText(daysHeader[c], cx, headerY, headerPaint)
             }
 
-            val rowStartY = 104f
-            val rowH = 152f
+            val topArea = 34f * density
+            val bottomArea = 22f * density
+            val rowH = (h - topArea - bottomArea) / 4f
 
             for (r in 0 until 4) {
                 for (c in 0 until 7) {
                     val date = startSaturday.plusDays((r * 7 + c).toLong())
-                    val cx = 16f + colW * c + colW / 2f
-                    val cy = rowStartY + r * rowH
+                    val cx = padX + colW * c + colW / 2f
+                    val cy = topArea + r * rowH + (18f * density)
 
                     if (date == today) {
+                        val pillW = 14f * density
                         canvas.drawRoundRect(
-                            RectF(cx - 28f, cy - 26f, cx + 28f, cy + 12f),
-                            14f, 14f, todayPillPaint
+                            RectF(cx - pillW, cy - 12f * density, cx + pillW, cy + 5f * density),
+                            6f * density, 6f * density, todayPillPaint
                         )
-                        canvas.drawText("${date.dayOfMonth}", cx, cy + 2f, todayNumPaint)
+                        canvas.drawText("${date.dayOfMonth}", cx, cy, todayNumPaint)
                     } else {
-                        canvas.drawText("${date.dayOfMonth}", cx, cy + 2f, dayNumPaint)
+                        canvas.drawText("${date.dayOfMonth}", cx, cy, dayNumPaint)
                     }
 
                     val shift = shiftsMap[date.toString()]
@@ -160,17 +175,17 @@ class MaamoriaWidget : AppWidgetProvider() {
                             else -> try { Color.parseColor(shift.colorHex) } catch (_: Exception) { Color.parseColor("#72639C") }
                         }
                         badgeBgPaint.color = pillColor
-                        val badgeRect = RectF(cx - colW * 0.45f, cy + 22f, cx + colW * 0.45f, cy + 56f)
-                        canvas.drawRoundRect(badgeRect, 8f, 8f, badgeBgPaint)
-                        canvas.drawText(shortLabel, cx, cy + 46f, badgeTextPaint)
+                        val bTop = cy + 10f * density
+                        val bBot = bTop + 16f * density
+                        val badgeRect = RectF(cx - colW * 0.44f, bTop, cx + colW * 0.44f, bBot)
+                        canvas.drawRoundRect(badgeRect, 4f * density, 4f * density, badgeBgPaint)
+                        canvas.drawText(shortLabel, cx, bTop + 11.5f * density, badgeTextPaint)
                     }
                 }
             }
 
-            // سهم > في الأسفل يمين مطابق للصورة
-            headerPaint.textSize = 30f
-            canvas.drawText(">", w - 42f, h - 26f, headerPaint)
-
+            headerPaint.textSize = 13f * density
+            canvas.drawText(">", w - 18f * density, h - 10f * density, headerPaint)
             return bmp
         }
     }

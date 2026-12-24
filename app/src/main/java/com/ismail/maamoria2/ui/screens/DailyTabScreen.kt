@@ -1,5 +1,9 @@
 package com.ismail.maamoria2.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import org.json.JSONArray
+import org.json.JSONObject
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast

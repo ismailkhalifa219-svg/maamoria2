@@ -102,7 +102,7 @@ object BackupManager {
                     r.endObject()
                     return map
                 }
-                fun parseReportsArray(r: JsonReader) {
+                suspend fun parseReportsArray(r: JsonReader) {
                     r.beginArray()
                     while (r.hasNext()) {
                         if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); continue }
@@ -163,7 +163,7 @@ object BackupManager {
                     r.endArray()
                 }
 
-                fun parseDbNode(r: JsonReader) {
+                suspend fun parseDbNode(r: JsonReader) {
                     r.beginObject()
                     while (r.hasNext()) {
                         when (r.nextName()) {

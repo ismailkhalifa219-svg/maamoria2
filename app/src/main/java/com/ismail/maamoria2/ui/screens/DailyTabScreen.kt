@@ -7,11 +7,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -70,6 +68,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = db.appDao()
+    val settingsStore = remember { SettingsStore(context) }
     val allReports by dao.getAllReports().collectAsState(initial = emptyList())
     val allDocs by dao.getAllDocuments().collectAsState(initial = emptyList())
 
@@ -79,7 +78,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
             val obj = JSONObject(settings.machinesDictJson)
             obj.keys().forEach { k -> map[k] = obj.optString(k) }
         } catch (_: Exception) { }
-        map
+        map.toSortedMap(compareBy({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it }))
     }
     val faultsDict = remember(settings.faultsDictJson) {
         val list = mutableListOf<String>()
@@ -88,6 +87,14 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
             for (i in 0 until arr.length()) list.add(arr.getString(i))
         } catch (_: Exception) { }
         list
+    }
+    val machineLocations = remember(settings.machineLocationsJson) {
+        val map = mutableMapOf<String, String>()
+        try {
+            val obj = JSONObject(settings.machineLocationsJson)
+            obj.keys().forEach { k -> map[k] = obj.optString(k) }
+        } catch (_: Exception) { }
+        map
     }
 
     var reportId by remember { mutableLongStateOf(0L) }
@@ -104,6 +111,10 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     var showExtraDetails by remember { mutableStateOf(false) }
     var showSigDialog by remember { mutableStateOf(false) }
     var showMachineDialog by remember { mutableStateOf(false) }
+
+    var locDialogCode by remember { mutableStateOf<String?>(null) }
+    var locDialogName by remember { mutableStateOf("") }
+    var locDialogUrl by remember { mutableStateOf("") }
 
     var visits by remember { mutableStateOf(listOf(MachineVisitItem(System.nanoTime().toString(), "", "", "", "", "", ""))) }
     var expandedVisitId by remember { mutableStateOf(visits.firstOrNull()?.id ?: "") }
@@ -262,8 +273,11 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                 Text(if (isExpanded) "طي" else "فتح", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             if (isExpanded) {
+                                var showMachinesMenu by remember { mutableStateOf(false) }
+                                var showFaultsMenu by remember { mutableStateOf(false) }
+
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     DarkTextField(
                                         value = item.machineNumber,
                                         onValueChange = { raw ->
@@ -275,55 +289,77 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                                 if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
                                             }
                                         },
-                                        label = "رقم المكنة", modifier = Modifier.weight(1f)
+                                        label = "رقم المكنة", modifier = Modifier.weight(0.85f)
                                     )
-                                    DarkTextField(
-                                        value = item.machineName,
-                                        onValueChange = { nm -> visits = visits.toMutableList().also { it[index] = item.copy(machineName = nm) } },
-                                        label = "اسم المكنة", modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                val machineSuggestions = remember(item.machineNumber, item.machineName, machinesDict) {
-                                    val qNum = item.machineNumber.trim()
-                                    val qName = item.machineName.trim()
-                                    if (qNum.isEmpty() && qName.isEmpty()) emptyList()
-                                    else machinesDict.entries.filter { (k, v) ->
-                                        (qNum.isNotEmpty() && k.contains(qNum) && k != qNum) ||
-                                            (qName.isNotEmpty() && v.contains(qName, ignoreCase = true) && v != qName)
-                                    }.take(5)
-                                }
-                                if (machineSuggestions.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        machineSuggestions.forEach { (code, name) ->
-                                            MiniActionButton("$code - $name", highlight = true) {
-                                                visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code, machineName = name) }
-                                                if (settings.repeatMachineAlert) {
-                                                    repeatAlertMsg = DomainLogic.checkRepeatMachine30Days(code, allReports, settings.repeatThreshold)
-                                                    if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
+                                    Box(modifier = Modifier.weight(1.15f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            DarkTextField(
+                                                value = item.machineName,
+                                                onValueChange = { nm -> visits = visits.toMutableList().also { it[index] = item.copy(machineName = nm) } },
+                                                label = "اسم المكنة", modifier = Modifier.weight(1f)
+                                            )
+                                            Box(
+                                                modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(AppSurface2).border(1.dp, AppBorder, RoundedCornerShape(9.dp))
+                                                    .clickable { showMachinesMenu = true }.padding(horizontal = 9.dp, vertical = 14.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) { Text("▼", color = TabColorDaily, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                        }
+                                        DropdownMenu(
+                                            expanded = showMachinesMenu,
+                                            onDismissRequest = { showMachinesMenu = false },
+                                            modifier = Modifier.background(AppSurface).heightIn(max = 280.dp)
+                                        ) {
+                                            if (machinesDict.isEmpty()) {
+                                                DropdownMenuItem(text = { Text("لا توجد ماكينات في القاموس", color = AppSubtle, fontSize = 12.sp) }, onClick = { showMachinesMenu = false })
+                                            } else {
+                                                machinesDict.forEach { (code, name) ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("#$code - $name", color = AppText, fontSize = 12.sp) },
+                                                        onClick = {
+                                                            visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code, machineName = name) }
+                                                            showMachinesMenu = false
+                                                            if (settings.repeatMachineAlert) {
+                                                                repeatAlertMsg = DomainLogic.checkRepeatMachine30Days(code, allReports, settings.repeatThreshold)
+                                                                if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
+                                                            }
+                                                        }
+                                                    )
                                                 }
                                             }
                                         }
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
-                                DarkTextField(value = item.visitType, onValueChange = { vt -> visits = visits.toMutableList().also { it[index] = item.copy(visitType = vt) } }, label = "الزيارة / العطل", modifier = Modifier.fillMaxWidth())
-                                val faultSuggestions = remember(item.visitType, faultsDict) {
-                                    val lastToken = item.visitType.substringAfterLast("+").trim()
-                                    if (lastToken.isEmpty()) emptyList()
-                                    else faultsDict.filter { it.contains(lastToken, ignoreCase = true) && it != lastToken }.take(5)
-                                }
-                                if (faultSuggestions.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        DarkTextField(
+                                            value = item.visitType,
+                                            onValueChange = { vt -> visits = visits.toMutableList().also { it[index] = item.copy(visitType = vt) } },
+                                            label = "الزيارة / العطل", modifier = Modifier.weight(1f)
+                                        )
+                                        Box(
+                                            modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(AppSurface2).border(1.dp, AppBorder, RoundedCornerShape(9.dp))
+                                                .clickable { showFaultsMenu = true }.padding(horizontal = 9.dp, vertical = 14.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("▼", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                    }
+                                    DropdownMenu(
+                                        expanded = showFaultsMenu,
+                                        onDismissRequest = { showFaultsMenu = false },
+                                        modifier = Modifier.background(AppSurface).heightIn(max = 280.dp)
                                     ) {
-                                        faultSuggestions.forEach { fault ->
-                                            MiniActionButton(fault) {
-                                                val prefix = if (item.visitType.contains("+")) item.visitType.substringBeforeLast("+") + "+ " else ""
-                                                visits = visits.toMutableList().also { it[index] = item.copy(visitType = prefix + fault) }
+                                        if (faultsDict.isEmpty()) {
+                                            DropdownMenuItem(text = { Text("لا توجد أعطال في القاموس", color = AppSubtle, fontSize = 12.sp) }, onClick = { showFaultsMenu = false })
+                                        } else {
+                                            faultsDict.forEach { fault ->
+                                                DropdownMenuItem(
+                                                    text = { Text(fault, color = AppText, fontSize = 12.sp) },
+                                                    onClick = {
+                                                        val newVal = if (item.visitType.isBlank()) fault else "${item.visitType.trim()} + $fault"
+                                                        visits = visits.toMutableList().also { it[index] = item.copy(visitType = newVal) }
+                                                        showFaultsMenu = false
+                                                    }
+                                                )
                                             }
                                         }
                                     }
@@ -350,22 +386,49 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                 Spacer(modifier = Modifier.height(6.dp))
                                 DarkTextField(value = item.notes, onValueChange = { nt -> visits = visits.toMutableList().also { it[index] = item.copy(notes = nt) } }, label = "ملاحظات", modifier = Modifier.fillMaxWidth())
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val savedLoc = machineLocations[item.machineNumber]
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     OutlinedButton(
                                         onClick = {
-                                            if (item.machineNumber.isBlank()) Toast.makeText(context, "اكتب رقم المكنة أولاً", Toast.LENGTH_SHORT).show()
-                                            else context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode("مكنة ${item.machineNumber} ${item.machineName}")}")))
+                                            if (item.machineNumber.isBlank() && savedLoc.isNullOrBlank()) {
+                                                Toast.makeText(context, "اكتب رقم المكنة أو احفظ اللوكيشن أولاً", Toast.LENGTH_SHORT).show()
+                                            } else if (!savedLoc.isNullOrBlank()) {
+                                                val targetUri = if (savedLoc.startsWith("http") || savedLoc.startsWith("geo:")) Uri.parse(savedLoc)
+                                                else Uri.parse("geo:0,0?q=${Uri.encode(savedLoc)}")
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
+                                            } else {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode("مكنة ${item.machineNumber} ${item.machineName}")}")))
+                                            }
                                         },
-                                        modifier = Modifier.weight(1f), border = BorderStroke(1.dp, AppBorder)
-                                    ) { Text("خريطة المكنة", fontSize = 11.sp, color = AppText) }
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                        border = BorderStroke(1.dp, if (!savedLoc.isNullOrBlank()) TabColorDaily else AppBorder)
+                                    ) { Text(if (!savedLoc.isNullOrBlank()) "📍 خريطة (محفوظ)" else "خريطة المكنة", fontSize = 10.sp, color = if (!savedLoc.isNullOrBlank()) TabColorDaily else AppText, maxLines = 1) }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (item.machineNumber.isBlank()) {
+                                                Toast.makeText(context, "اكتب رقم المكنة أولاً لحفظ موقعها", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                locDialogCode = item.machineNumber
+                                                locDialogName = item.machineName
+                                                locDialogUrl = machineLocations[item.machineNumber] ?: ""
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFD6B67C))
+                                    ) { Text("حفظ اللوكيشن", fontSize = 10.sp, color = Color(0xFFD6B67C), maxLines = 1) }
+
                                     Button(
                                         onClick = {
                                             visits = if (visits.size > 1) visits.filterIndexed { i, _ -> i != index }
                                             else listOf(MachineVisitItem(System.nanoTime().toString(), "", "", "", "", "", ""))
                                         },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0x2E9C5664), contentColor = Color(0xFFE2A4B0)),
-                                        modifier = Modifier.weight(1f)
-                                    ) { Text("حذف المكنة", fontSize = 11.sp) }
+                                        modifier = Modifier.weight(0.75f)
+                                    ) { Text("حذف", fontSize = 10.sp, maxLines = 1) }
                                 }
                             }
                         }
@@ -426,6 +489,31 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     }
     if (showMachineDialog) {
         UnifiedMachineDialog(db = db, onDismiss = { showMachineDialog = false })
+    }
+    if (locDialogCode != null) {
+        AlertDialog(
+            onDismissRequest = { locDialogCode = null }, containerColor = AppSurface,
+            title = { Text("حفظ لوكيشن مكنة #$locDialogCode", color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (locDialogName.isNotBlank()) Text(locDialogName, color = TabColorDaily, fontSize = 12.sp)
+                    DarkTextField(value = locDialogUrl, onValueChange = { locDialogUrl = it }, label = "الصق رابط جوجل مابس أو الإحداثيات...", modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val code = locDialogCode ?: return@TextButton
+                    val obj = try { JSONObject(settings.machineLocationsJson) } catch (_: Exception) { JSONObject() }
+                    if (locDialogUrl.trim().isBlank()) obj.remove(code) else obj.put(code, locDialogUrl.trim())
+                    scope.launch {
+                        settingsStore.saveSettings(settings.copy(machineLocationsJson = obj.toString()))
+                        Toast.makeText(context, "تم حفظ لوكيشن المكنة #$code", Toast.LENGTH_SHORT).show()
+                    }
+                    locDialogCode = null
+                }) { Text("حفظ", color = TabColorDaily) }
+            },
+            dismissButton = { TextButton(onClick = { locDialogCode = null }) { Text("إلغاء", color = AppSubtle) } }
+        )
     }
 }
 @Composable
@@ -539,6 +627,7 @@ fun EngineersSection(db: AppDatabase) {
         }
     }
 }
+
 @Composable
 fun LeavesSection(db: AppDatabase, settings: UserSettings) {
     val scope = rememberCoroutineScope(); val dao = db.appDao(); val list by dao.getAllLeaves().collectAsState(initial = emptyList())

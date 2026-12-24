@@ -1,9 +1,5 @@
 package com.ismail.maamoria2.ui.screens
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import org.json.JSONArray
-import org.json.JSONObject
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -11,9 +7,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +29,8 @@ import com.ismail.maamoria2.domain.DomainLogic
 import com.ismail.maamoria2.domain.ExportManager
 import com.ismail.maamoria2.ui.theme.*
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 @Composable
 fun DailyTabScreen(db: AppDatabase, settings: UserSettings, onNavigateToDocs: () -> Unit) {
@@ -72,6 +72,23 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     val dao = db.appDao()
     val allReports by dao.getAllReports().collectAsState(initial = emptyList())
     val allDocs by dao.getAllDocuments().collectAsState(initial = emptyList())
+
+    val machinesDict = remember(settings.machinesDictJson) {
+        val map = mutableMapOf<String, String>()
+        try {
+            val obj = JSONObject(settings.machinesDictJson)
+            obj.keys().forEach { k -> map[k] = obj.optString(k) }
+        } catch (_: Exception) { }
+        map
+    }
+    val faultsDict = remember(settings.faultsDictJson) {
+        val list = mutableListOf<String>()
+        try {
+            val arr = JSONArray(settings.faultsDictJson)
+            for (i in 0 until arr.length()) list.add(arr.getString(i))
+        } catch (_: Exception) { }
+        list
+    }
 
     var reportId by remember { mutableLongStateOf(0L) }
     var date by remember { mutableStateOf(DomainLogic.todayIso()) }
@@ -251,7 +268,8 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                         value = item.machineNumber,
                                         onValueChange = { raw ->
                                             val code = DomainLogic.normalizeCode(raw)
-                                            visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code) }
+                                            val autoName = machinesDict[code] ?: item.machineName
+                                            visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code, machineName = autoName) }
                                             if (settings.repeatMachineAlert) {
                                                 repeatAlertMsg = DomainLogic.checkRepeatMachine30Days(code, allReports, settings.repeatThreshold)
                                                 if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
@@ -259,10 +277,57 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                         },
                                         label = "رقم المكنة", modifier = Modifier.weight(1f)
                                     )
-                                    DarkTextField(value = item.machineName, onValueChange = { nm -> visits = visits.toMutableList().also { it[index] = item.copy(machineName = nm) } }, label = "اسم المكنة", modifier = Modifier.weight(1f))
+                                    DarkTextField(
+                                        value = item.machineName,
+                                        onValueChange = { nm -> visits = visits.toMutableList().also { it[index] = item.copy(machineName = nm) } },
+                                        label = "اسم المكنة", modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                val machineSuggestions = remember(item.machineNumber, item.machineName, machinesDict) {
+                                    val qNum = item.machineNumber.trim()
+                                    val qName = item.machineName.trim()
+                                    if (qNum.isEmpty() && qName.isEmpty()) emptyList()
+                                    else machinesDict.entries.filter { (k, v) ->
+                                        (qNum.isNotEmpty() && k.contains(qNum) && k != qNum) ||
+                                            (qName.isNotEmpty() && v.contains(qName, ignoreCase = true) && v != qName)
+                                    }.take(5)
+                                }
+                                if (machineSuggestions.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        machineSuggestions.forEach { (code, name) ->
+                                            MiniActionButton("$code - $name", highlight = true) {
+                                                visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code, machineName = name) }
+                                                if (settings.repeatMachineAlert) {
+                                                    repeatAlertMsg = DomainLogic.checkRepeatMachine30Days(code, allReports, settings.repeatThreshold)
+                                                    if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 DarkTextField(value = item.visitType, onValueChange = { vt -> visits = visits.toMutableList().also { it[index] = item.copy(visitType = vt) } }, label = "الزيارة / العطل", modifier = Modifier.fillMaxWidth())
+                                val faultSuggestions = remember(item.visitType, faultsDict) {
+                                    val lastToken = item.visitType.substringAfterLast("+").trim()
+                                    if (lastToken.isEmpty()) emptyList()
+                                    else faultsDict.filter { it.contains(lastToken, ignoreCase = true) && it != lastToken }.take(5)
+                                }
+                                if (faultSuggestions.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        faultSuggestions.forEach { fault ->
+                                            MiniActionButton(fault) {
+                                                val prefix = if (item.visitType.contains("+")) item.visitType.substringBeforeLast("+") + "+ " else ""
+                                                visits = visits.toMutableList().also { it[index] = item.copy(visitType = prefix + fault) }
+                                            }
+                                        }
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TimeWithNowField(
@@ -474,7 +539,6 @@ fun EngineersSection(db: AppDatabase) {
         }
     }
 }
-
 @Composable
 fun LeavesSection(db: AppDatabase, settings: UserSettings) {
     val scope = rememberCoroutineScope(); val dao = db.appDao(); val list by dao.getAllLeaves().collectAsState(initial = emptyList())

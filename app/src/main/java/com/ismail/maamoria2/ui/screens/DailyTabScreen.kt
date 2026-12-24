@@ -1,5 +1,6 @@
 package com.ismail.maamoria2.ui.screens
 
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -29,6 +30,7 @@ import com.ismail.maamoria2.ui.theme.*
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 
 @Composable
 fun DailyTabScreen(db: AppDatabase, settings: UserSettings, onNavigateToDocs: () -> Unit) {
@@ -550,17 +552,40 @@ fun DarkTextField(
 
 @Composable
 fun TimeWithNowField(value: String, onValueChange: (String) -> Unit, label: String, onNow: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val context = LocalContext.current
+
+    fun openClockPicker() {
+        val cal = Calendar.getInstance()
+        val parts = value.split(":")
+        val initHour = parts.getOrNull(0)?.toIntOrNull() ?: cal.get(Calendar.HOUR_OF_DAY)
+        val initMin = parts.getOrNull(1)?.toIntOrNull() ?: cal.get(Calendar.MINUTE)
+        TimePickerDialog(
+            context,
+            { _, h, m -> onValueChange("%02d:%02d".format(h, m)) },
+            initHour,
+            initMin,
+            false
+        ).show()
+    }
+
+    Box(modifier = modifier) {
         DarkTextField(
             value = value,
-            onValueChange = onValueChange,
+            onValueChange = {},
             label = label,
+            readOnly = true,
             trailingIcon = {
                 TextButton(onClick = onNow, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) {
                     Text("الآن", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             },
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .padding(end = 44.dp)
+                .clickable { openClockPicker() }
         )
     }
 }

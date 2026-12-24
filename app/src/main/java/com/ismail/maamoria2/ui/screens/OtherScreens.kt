@@ -10,9 +10,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -53,7 +55,8 @@ fun DocsTabScreen(db: AppDatabase) {
     var search by remember { mutableStateOf("") }
     var catFilter by remember { mutableStateOf("الكل") }
     val pendingPaths = remember { mutableStateListOf<String>() }
-    var previewImagePath by remember { mutableStateOf<String?>(null) }
+    var previewImages by remember { mutableStateOf<List<String>>(emptyList()) }
+    var previewIdx by remember { mutableIntStateOf(0) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
         uris.forEach { uri ->
@@ -135,25 +138,56 @@ fun DocsTabScreen(db: AppDatabase) {
             }
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(12.dp)).padding(10.dp)) {
                 if (paths.isNotEmpty()) {
-                    val bmp = remember(paths.first()) { BitmapFactory.decodeFile(paths.first()) }
-                    bmp?.let {
-                        Image(bitmap = it.asImageBitmap(), contentDescription = doc.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(8.dp)).clickable { previewImagePath = paths.first() })
-                        Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        paths.forEachIndexed { pageIndex, imgPath ->
+                            val bmp = remember(imgPath) { BitmapFactory.decodeFile(imgPath) }
+                            bmp?.let {
+                                Box(modifier = Modifier.width(if (paths.size == 1) 280.dp else 140.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).clickable { previewImages = paths; previewIdx = pageIndex }) {
+                                    Image(bitmap = it.asImageBitmap(), contentDescription = doc.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    if (paths.size > 1) {
+                                        Box(modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xAA000000)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                                            Text("${pageIndex + 1}/${paths.size}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
                 Text(doc.title, fontWeight = FontWeight.Bold, color = AppText, fontSize = 14.sp)
                 Text("${doc.category} | ${doc.date} | ${paths.size} صورة ${if (doc.linkTag.isNotBlank()) "| ربط: ${doc.linkTag}" else ""}", color = AppSubtle, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (paths.isNotEmpty()) MiniActionButton("معاينة", highlight = true) { previewImagePath = paths.first() }
+                    if (paths.isNotEmpty()) MiniActionButton("معاينة الكل (${paths.size})", highlight = true) { previewImages = paths; previewIdx = 0 }
                     MiniActionButton("حذف", isDanger = true) { scope.launch { dao.deleteDocument(doc) } }
                 }
             }
         }
     }
-    if (previewImagePath != null) {
-        val bmp = remember(previewImagePath) { BitmapFactory.decodeFile(previewImagePath) }
-        AlertDialog(onDismissRequest = { previewImagePath = null }, confirmButton = { TextButton(onClick = { previewImagePath = null }) { Text("إغلاق") } }, text = { bmp?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) } })
+    if (previewImages.isNotEmpty()) {
+        val safeIdx = previewIdx.coerceIn(0, previewImages.lastIndex)
+        val bmp = remember(previewImages[safeIdx]) { BitmapFactory.decodeFile(previewImages[safeIdx]) }
+        AlertDialog(
+            onDismissRequest = { previewImages = emptyList() },
+            containerColor = AppSurface,
+            title = {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("صفحة ${safeIdx + 1} من ${previewImages.size}", color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    if (previewImages.size > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MiniActionButton("◀ السابق") { if (safeIdx > 0) previewIdx = safeIdx - 1 }
+                            MiniActionButton("التالي ▶") { if (safeIdx < previewImages.lastIndex) previewIdx = safeIdx + 1 }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { previewImages = emptyList() }) { Text("إغلاق", color = TabColorDocs) } },
+            text = { bmp?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) } }
+        )
     }
 }
 @Composable
@@ -331,9 +365,7 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                     var editingFaultOld by remember { mutableStateOf<String?>(null) }
                     var editFaultNew by remember { mutableStateOf("") }
 
-                    val dictImporter = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-                        uri?.let { scope.launch { BackupManager.importDictsJson(context, it, settingsStore, settings) } }
-                    }
+                    val dictImporter = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? -> uri?.let { scope.launch { BackupManager.importDictsJson(context, it, settingsStore, settings) } } }
 
                     val machinesList = remember(settings.machinesDictJson, dictSearch) {
                         val list = mutableListOf<Pair<String, String>>()
@@ -436,6 +468,7 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                             }
                         }
                     }
+
                     if (editingMachineCode != null) {
                         AlertDialog(
                             onDismissRequest = { editingMachineCode = null }, containerColor = AppSurface,

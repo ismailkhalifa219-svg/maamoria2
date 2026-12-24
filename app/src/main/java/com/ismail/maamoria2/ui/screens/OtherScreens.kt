@@ -1,6 +1,5 @@
 package com.ismail.maamoria2.ui.screens
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
@@ -28,10 +27,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ismail.maamoria2.data.*
+import com.ismail.maamoria2.domain.BackupManager
 import com.ismail.maamoria2.domain.DomainLogic
 import com.ismail.maamoria2.domain.ExportManager
 import com.ismail.maamoria2.domain.NotificationScheduler
 import com.ismail.maamoria2.ui.theme.*
+import com.ismail.maamoria2.widget.MaamoriaWidget
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,7 +62,7 @@ fun DocsTabScreen(db: AppDatabase) {
                 val dest = File(docsDir, "doc_${System.nanoTime()}.jpg")
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     val bmp = BitmapFactory.decodeStream(input)
-                    FileOutputStream(dest).use { out -> bmp?.compress(Bitmap.CompressFormat.JPEG, 82, out) }
+                    FileOutputStream(dest).use { out -> bmp?.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out) }
                 }
                 if (dest.exists()) pendingPaths.add(dest.absolutePath)
             } catch (_: Exception) { }
@@ -78,12 +79,9 @@ fun DocsTabScreen(db: AppDatabase) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("مستند عمل", "إجازة / إذن", "عطل / مكنة", "قرار / مخالفة").forEach { cat ->
                         val active = category == cat
-                        Box(
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                .background(if (active) TabColorDocs else AppSurface2)
-                                .clickable { category = cat }.padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) { Text(cat, color = if (active) AppOuterBg else AppText, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                        Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (active) TabColorDocs else AppSurface2).clickable { category = cat }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                            Text(cat, color = if (active) AppOuterBg else AppText, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -93,10 +91,7 @@ fun DocsTabScreen(db: AppDatabase) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("الصفحات المختارة (${pendingPaths.size}):", fontSize = 11.sp, color = AppSubtle)
                     pendingPaths.forEachIndexed { idx, _ ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(8.dp)).background(AppSurfaceDark).padding(6.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(8.dp)).background(AppSurfaceDark).padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("صفحة ${idx + 1}", fontSize = 12.sp, color = AppText)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 MiniActionButton("▲") { if (idx > 0) { val t = pendingPaths[idx - 1]; pendingPaths[idx - 1] = pendingPaths[idx]; pendingPaths[idx] = t } }
@@ -108,9 +103,7 @@ fun DocsTabScreen(db: AppDatabase) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, TabColorDocs)) {
-                        Text("+ اختيار صور", color = TabColorDocs, fontSize = 12.sp)
-                    }
+                    OutlinedButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, TabColorDocs)) { Text("+ اختيار صور", color = TabColorDocs, fontSize = 12.sp) }
                     Button(
                         onClick = {
                             if (title.isBlank()) { Toast.makeText(context, "اكتب عنوان المستند أولاً", Toast.LENGTH_SHORT).show(); return@Button }
@@ -127,9 +120,7 @@ fun DocsTabScreen(db: AppDatabase) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("الكل", "مستند عمل", "إجازة / إذن", "عطل / مكنة", "قرار / مخالفة").forEach { f ->
-                        MiniActionButton(f, highlight = catFilter == f) { catFilter = f }
-                    }
+                    listOf("الكل", "مستند عمل", "إجازة / إذن", "عطل / مكنة", "قرار / مخالفة").forEach { f -> MiniActionButton(f, highlight = catFilter == f) { catFilter = f } }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 DarkTextField(value = search, onValueChange = { search = it }, label = "بحث في المستندات...", modifier = Modifier.fillMaxWidth())
@@ -146,8 +137,7 @@ fun DocsTabScreen(db: AppDatabase) {
                 if (paths.isNotEmpty()) {
                     val bmp = remember(paths.first()) { BitmapFactory.decodeFile(paths.first()) }
                     bmp?.let {
-                        Image(bitmap = it.asImageBitmap(), contentDescription = doc.title, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(8.dp)).clickable { previewImagePath = paths.first() })
+                        Image(bitmap = it.asImageBitmap(), contentDescription = doc.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(8.dp)).clickable { previewImagePath = paths.first() })
                         Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
@@ -163,11 +153,7 @@ fun DocsTabScreen(db: AppDatabase) {
     }
     if (previewImagePath != null) {
         val bmp = remember(previewImagePath) { BitmapFactory.decodeFile(previewImagePath) }
-        AlertDialog(
-            onDismissRequest = { previewImagePath = null },
-            confirmButton = { TextButton(onClick = { previewImagePath = null }) { Text("إغلاق") } },
-            text = { bmp?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) } }
-        )
+        AlertDialog(onDismissRequest = { previewImagePath = null }, confirmButton = { TextButton(onClick = { previewImagePath = null }) { Text("إغلاق") } }, text = { bmp?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) } })
     }
 }
 @Composable
@@ -215,18 +201,14 @@ fun PenaltiesTabScreen(db: AppDatabase) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("جزاء", "خصم", "مخالفة").forEach { t ->
                         val active = type == t
-                        Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (active) TabColorPenalties else AppSurface2).clickable { type = t }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                            Text(t, color = if (active) AppText else AppSubtle, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (active) TabColorPenalties else AppSurface2).clickable { type = t }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) { Text(t, color = if (active) AppText else AppSubtle, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("ساري", "قيد التظلم", "ملغي").forEach { st ->
                         val active = status == st
-                        Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (active) TabColorPenalties else AppSurface2).clickable { status = st }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                            Text(st, color = if (active) AppText else AppSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (active) TabColorPenalties else AppSurface2).clickable { status = st }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) { Text(st, color = if (active) AppText else AppSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -322,60 +304,35 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                         DarkTextField(value = pinCode, onValueChange = { pinCode = it }, label = "الرقم السري (فارغ = بدون قفل)", modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        settingsStore.saveSettings(settings.copy(ownerName = ownerName.trim(), empCode = empCode.trim(), empDept = empDept.trim(), empBranch = empBranch.trim(), annualQuota = annualQuota.toIntOrNull() ?: 21, casualQuota = casualQuota.toIntOrNull() ?: 7, pinCode = pinCode.trim()))
-                                        Toast.makeText(context, "تم حفظ الإعدادات", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg),
-                                modifier = Modifier.weight(1f)
-                            ) { Text("حفظ الإعدادات", fontWeight = FontWeight.Bold) }
+                            Button(onClick = { scope.launch { settingsStore.saveSettings(settings.copy(ownerName = ownerName.trim(), empCode = empCode.trim(), empDept = empDept.trim(), empBranch = empBranch.trim(), annualQuota = annualQuota.toIntOrNull() ?: 21, casualQuota = casualQuota.toIntOrNull() ?: 7, pinCode = pinCode.trim())); Toast.makeText(context, "تم حفظ الإعدادات", Toast.LENGTH_SHORT).show() } }, colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg), modifier = Modifier.weight(1f)) { Text("حفظ الإعدادات", fontWeight = FontWeight.Bold) }
                             if (pinCode.isNotBlank()) MiniActionButton("قفل الآن", isDanger = true, onClick = onLockNow)
                         }
                     }
                 }
                 "alerts" -> item {
                     SectionCard(title = "التنبيهات والإشعارات", accentColor = TabColorSettings) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("تنبيه حلاقة الذقن مساءً", color = AppText, fontSize = 13.sp)
-                            Switch(checked = shaveEnabled, onCheckedChange = { shaveEnabled = it })
-                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("تنبيه حلاقة الذقن مساءً", color = AppText, fontSize = 13.sp); Switch(checked = shaveEnabled, onCheckedChange = { shaveEnabled = it }) }
                         DarkTextField(value = shaveTime, onValueChange = { shaveTime = it }, label = "موعد التنبيه (HH:mm)", modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("تفعيل صوت التنبيهات", color = AppText, fontSize = 13.sp)
-                            Switch(checked = alertSound, onCheckedChange = { alertSound = it })
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("تنبيه تكرار أعطال المكن (30 يوم)", color = AppText, fontSize = 13.sp)
-                            Switch(checked = repeatAlert, onCheckedChange = { repeatAlert = it })
-                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("تفعيل صوت التنبيهات", color = AppText, fontSize = 13.sp); Switch(checked = alertSound, onCheckedChange = { alertSound = it }) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("تنبيه تكرار أعطال المكن (30 يوم)", color = AppText, fontSize = 13.sp); Switch(checked = repeatAlert, onCheckedChange = { repeatAlert = it }) }
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        val updated = settings.copy(shaveEnabled = shaveEnabled, shaveTime = shaveTime, alertSoundEnabled = alertSound, repeatMachineAlert = repeatAlert)
-                                        settingsStore.saveSettings(updated)
-                                        NotificationScheduler.scheduleShaveReminders(context, updated, upcomingShifts, showToastMsg = true)
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg),
-                                modifier = Modifier.weight(1f)
-                            ) { Text("حفظ التنبيهات", fontWeight = FontWeight.Bold) }
-                            MiniActionButton("اختبار الإشعار") {
-                                DomainLogic.playAlertSound(settings.copy(alertSoundEnabled = true))
-                                NotificationScheduler.showImmediateNotification(context, 79999, "اختبار إشعارات مأمورية", "إشعارات أندرويد تعمل بنجاح الآن!")
-                            }
+                            Button(onClick = { scope.launch { val updated = settings.copy(shaveEnabled = shaveEnabled, shaveTime = shaveTime, alertSoundEnabled = alertSound, repeatMachineAlert = repeatAlert); settingsStore.saveSettings(updated); NotificationScheduler.scheduleShaveReminders(context, updated, upcomingShifts, showToastMsg = true) } }, colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg), modifier = Modifier.weight(1f)) { Text("حفظ التنبيهات", fontWeight = FontWeight.Bold) }
+                            MiniActionButton("اختبار الإشعار") { DomainLogic.playAlertSound(settings.copy(alertSoundEnabled = true)); NotificationScheduler.showImmediateNotification(context, 79999, "اختبار إشعارات مأمورية", "إشعارات أندرويد تعمل بنجاح الآن!") }
                         }
                     }
                 }
                 "dicts" -> item {
                     var mBulk by remember { mutableStateOf("") }
                     var fBulk by remember { mutableStateOf("") }
+                    val dictImporter = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? -> uri?.let { scope.launch { BackupManager.importDictsJson(context, it, settingsStore, settings) } } }
                     SectionCard(title = "قواميس الماكينات والأعطال", accentColor = TabColorSettings) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { BackupManager.exportDictsJson(context, settings) }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, TabColorSettings)) { Text("تصدير القواميس JSON", color = TabColorSettings, fontSize = 11.sp) }
+                            OutlinedButton(onClick = { dictImporter.launch("*/*") }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, TabColorDaily)) { Text("استيراد القواميس JSON", color = TabColorDaily, fontSize = 11.sp) }
+                        }
+                        HorizontalDivider(color = AppBorder, modifier = Modifier.padding(vertical = 10.dp))
                         Text("إضافة ماكينات (صيغة: رقم,اسم في كل سطر):", color = AppSubtle, fontSize = 11.sp)
                         DarkTextField(value = mBulk, onValueChange = { mBulk = it }, label = "1042,ماكينة صراف البنك", modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(6.dp))
@@ -384,17 +341,9 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                             var added = 0
                             mBulk.lines().forEach { line ->
                                 val parts = line.split(",", "،", "\t")
-                                if (parts.size >= 2) {
-                                    val code = DomainLogic.normalizeCode(parts[0])
-                                    val nm = parts[1].trim()
-                                    if (code.isNotBlank() && nm.isNotBlank()) { obj.put(code, nm); added++ }
-                                }
+                                if (parts.size >= 2) { val code = DomainLogic.normalizeCode(parts[0]); val nm = parts[1].trim(); if (code.isNotBlank() && nm.isNotBlank()) { obj.put(code, nm); added++ } }
                             }
-                            if (added > 0) {
-                                scope.launch { settingsStore.saveSettings(settings.copy(machinesDictJson = obj.toString())) }
-                                mBulk = ""
-                                Toast.makeText(context, "تم حفظ $added ماكينة", Toast.LENGTH_SHORT).show()
-                            }
+                            if (added > 0) { scope.launch { settingsStore.saveSettings(settings.copy(machinesDictJson = obj.toString())) }; mBulk = ""; Toast.makeText(context, "تم حفظ $added ماكينة", Toast.LENGTH_SHORT).show() }
                         }
                         HorizontalDivider(color = AppBorder, modifier = Modifier.padding(vertical = 10.dp))
                         Text("إضافة أعطال شائعة (عطل في كل سطر):", color = AppSubtle, fontSize = 11.sp)
@@ -407,24 +356,23 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                             fBulk.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach {
                                 if (existing.add(it)) { arr.put(it); added++ }
                             }
-                            if (added > 0) {
-                                scope.launch { settingsStore.saveSettings(settings.copy(faultsDictJson = arr.toString())) }
-                                fBulk = ""
-                                Toast.makeText(context, "تم حفظ $added عطل", Toast.LENGTH_SHORT).show()
-                            }
+                            if (added > 0) { scope.launch { settingsStore.saveSettings(settings.copy(faultsDictJson = arr.toString())) }; fBulk = ""; Toast.makeText(context, "تم حفظ $added عطل", Toast.LENGTH_SHORT).show() }
                         }
                     }
                 }
                 "backup" -> item {
                     val allReports by db.appDao().getAllReports().collectAsState(initial = emptyList())
+                    val backupImporter = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? -> uri?.let { scope.launch { BackupManager.importFullBackupJson(context, it, db, settingsStore, settings); MaamoriaWidget.updateAllWidgets(context) } } }
                     SectionCard(title = "النسخ الاحتياطي والاستعادة", accentColor = TabColorSettings) {
                         Text("إجمالي التقارير المحفوظة محلياً: ${allReports.size}", color = AppSubtle, fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { ExportManager.exportReportsCsv(context, allReports, "Maamoria_Backup_${DomainLogic.todayIso()}.csv") },
-                            colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("تصدير نسخة احتياطية شاملة", fontWeight = FontWeight.Bold) }
+                        Button(onClick = { scope.launch { BackupManager.exportFullBackupJson(context, db, settings) } }, colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg), modifier = Modifier.fillMaxWidth()) { Text("تصدير نسخة احتياطية شاملة (JSON)", fontWeight = FontWeight.Bold) }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = { backupImporter.launch("*/*") }, border = BorderStroke(1.dp, TabColorDaily), modifier = Modifier.fillMaxWidth()) { Text("استيراد / استعادة نسخة احتياطية (JSON)", color = TabColorDaily, fontWeight = FontWeight.Bold) }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = { ExportManager.exportReportsCsv(context, allReports, "Maamoria_Reports_${DomainLogic.todayIso()}.csv") }, border = BorderStroke(1.dp, BtnExcelColor), modifier = Modifier.fillMaxWidth()) { Text("تصدير التقارير (Excel / CSV)", color = BtnExcelColor, fontWeight = FontWeight.Bold) }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        MiniActionButton("تحديث ويدجيت الشاشة الرئيسية") { MaamoriaWidget.updateAllWidgets(context); Toast.makeText(context, "تم تحديث الويدجيت", Toast.LENGTH_SHORT).show() }
                     }
                 }
             }
@@ -440,8 +388,7 @@ fun GlobalSearchDialog(db: AppDatabase, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = AppSurface,
+        onDismissRequest = onDismiss, containerColor = AppSurface,
         title = { Text("بحث شامل في السجل", color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -450,13 +397,10 @@ fun GlobalSearchDialog(db: AppDatabase, onDismiss: () -> Unit) {
                     val repMatches = allReports.filter { it.date.contains(query, true) || it.visitsJson.contains(query, true) || it.teamLeader.contains(query, true) }
                     val docMatches = allDocs.filter { it.title.contains(query, true) || it.linkTag.contains(query, true) }
                     val penMatches = allPenalties.filter { it.reason.contains(query, true) || it.refNumber.contains(query, true) }
-
                     Text("التقارير المطابقة: ${repMatches.size}", color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     repMatches.take(3).forEach { Text("• ${it.date} (${it.teamLeader})", color = AppText, fontSize = 11.sp) }
-
                     Text("المستندات المطابقة: ${docMatches.size}", color = TabColorDocs, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     docMatches.take(3).forEach { Text("• ${it.title} (${it.date})", color = AppText, fontSize = 11.sp) }
-
                     Text("الجزاءات المطابقة: ${penMatches.size}", color = TabColorPenalties, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     penMatches.take(3).forEach { Text("• ${it.type} - ${it.reason} (${it.date})", color = AppText, fontSize = 11.sp) }
                 }

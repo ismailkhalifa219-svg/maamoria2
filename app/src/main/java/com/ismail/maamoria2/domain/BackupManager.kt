@@ -132,7 +132,7 @@ object BackupManager {
                         while (r.hasNext()) {
                             if (r.peek() == JsonToken.BEGIN_OBJECT) {
                                 val m = readMap(r)
-                                val code = DomainLogic.normalizeCode(m["code"] ?: m["machineNumber"] ?: m["number"] ?: m["id"] ?: "")
+                                val code = DomainLogic.normalizeCode(m["code"] ?: m["machineNumber"] ?: m["number"] ?: m["num"] ?: m["id"] ?: "")
                                 val nm = (m["name"] ?: m["machineName"] ?: m["title"] ?: "").trim()
                                 if (code.isNotBlank() && nm.isNotBlank()) { mergedMachines.put(code, nm); machinesCount++ }
                             } else r.skipValue()
@@ -156,7 +156,7 @@ object BackupManager {
                         while (r.hasNext()) {
                             val f = if (r.peek() == JsonToken.BEGIN_OBJECT) {
                                 val m = readMap(r)
-                                m["name"] ?: m["title"] ?: m["fault"] ?: ""
+                                m["name"] ?: m["title"] ?: m["fault"] ?: m["label"] ?: ""
                             } else readVal(r)
                             if (f.trim().isNotBlank() && mergedFaultsSet.add(f.trim())) faultsCount++
                         }
@@ -241,13 +241,24 @@ object BackupManager {
                     }
                     r.endArray()
                 }
-                fun normalizeShiftLabel(raw: String): String = when (raw.trim().lowercase()) {
-                    "morning", "morning shift" -> "Morning Shift"
-                    "day", "day shift" -> "Day Shift"
-                    "night", "night shift" -> "Night"
-                    "off" -> "Off"
-                    "leave" -> "Leave"
-                    else -> raw.trim()
+                val shiftIdMap = mutableMapOf(
+                    "sh_1" to "Morning Shift", "morning" to "Morning Shift",
+                    "sh_2" to "Day Shift", "day" to "Day Shift",
+                    "sh_3" to "Night", "night" to "Night",
+                    "sh_4" to "Off", "off" to "Off",
+                    "sh_5" to "Leave", "leave" to "Leave"
+                )
+
+                fun normalizeShiftLabel(raw: String): String {
+                    val clean = raw.trim()
+                    return shiftIdMap[clean.lowercase()] ?: when (clean.lowercase()) {
+                        "morning", "morning shift" -> "Morning Shift"
+                        "day", "day shift" -> "Day Shift"
+                        "night", "night shift" -> "Night"
+                        "off" -> "Off"
+                        "leave" -> "Leave"
+                        else -> clean
+                    }
                 }
 
                 suspend fun parseShiftsNode(r: JsonReader) {
@@ -255,13 +266,44 @@ object BackupManager {
                         r.beginObject()
                         while (r.hasNext()) {
                             val dt = r.nextName()
-                            val rawSh = if (r.peek() == JsonToken.BEGIN_OBJECT) {
-                                val sm = readMap(r)
-                                sm["shiftType"] ?: sm["type"] ?: sm["name"] ?: sm["shiftId"] ?: ""
-                            } else readVal(r)
-                            val shName = normalizeShiftLabel(rawSh)
-                            if (dt.isNotBlank() && shName.isNotBlank()) {
-                                dao.upsertShiftDay(ShiftDayEntity(dt, shName, "#72639C", shName.equals("Off", true) || shName.equals("Leave", true)))
+                            val namesList = mutableListOf<String>()
+                            if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                r.beginObject()
+                                while (r.hasNext()) {
+                                    when (r.nextName()) {
+                                        "shiftIds", "shifts" -> {
+                                            if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                                r.beginArray()
+                                                while (r.hasNext()) {
+                                                    val idVal = readVal(r)
+                                                    if (idVal.isNotBlank()) namesList.add(normalizeShiftLabel(idVal))
+                                                }
+                                                r.endArray()
+                                            } else r.skipValue()
+                                        }
+                                        "shiftType", "type", "name", "shiftId" -> {
+                                            val v = readVal(r)
+                                            if (v.isNotBlank()) namesList.add(normalizeShiftLabel(v))
+                                        }
+                                        else -> r.skipValue()
+                                    }
+                                }
+                                r.endObject()
+                            } else if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                r.beginArray()
+                                while (r.hasNext()) {
+                                    val v = readVal(r)
+                                    if (v.isNotBlank()) namesList.add(normalizeShiftLabel(v))
+                                }
+                                r.endArray()
+                            } else {
+                                val v = readVal(r)
+                                if (v.isNotBlank()) namesList.add(normalizeShiftLabel(v))
+                            }
+                            if (dt.isNotBlank() && namesList.isNotEmpty()) {
+                                val joined = namesList.distinct().joinToString(" / ")
+                                val isOffDay = namesList.any { it.equals("Off", true) || it.equals("Leave", true) }
+                                dao.upsertShiftDay(ShiftDayEntity(dt, joined, "#72639C", isOffDay))
                                 shiftsCount++
                             }
                         }
@@ -270,12 +312,34 @@ object BackupManager {
                         r.beginArray()
                         while (r.hasNext()) {
                             if (r.peek() == JsonToken.BEGIN_OBJECT) {
-                                val sm = readMap(r)
-                                val dt = sm["date"] ?: ""
-                                val rawSh = sm["shiftType"] ?: sm["type"] ?: sm["name"] ?: sm["shiftId"] ?: ""
-                                val shName = normalizeShiftLabel(rawSh)
-                                if (dt.isNotBlank() && shName.isNotBlank()) {
-                                    dao.upsertShiftDay(ShiftDayEntity(dt, shName, "#72639C", shName.equals("Off", true) || shName.equals("Leave", true)))
+                                var dt = ""
+                                val namesList = mutableListOf<String>()
+                                r.beginObject()
+                                while (r.hasNext()) {
+                                    when (r.nextName()) {
+                                        "date" -> dt = readVal(r)
+                                        "shiftIds", "shifts" -> {
+                                            if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                                r.beginArray()
+                                                while (r.hasNext()) {
+                                                    val v = readVal(r)
+                                                    if (v.isNotBlank()) namesList.add(normalizeShiftLabel(v))
+                                                }
+                                                r.endArray()
+                                            } else r.skipValue()
+                                        }
+                                        "shiftType", "type", "name", "shiftId" -> {
+                                            val v = readVal(r)
+                                            if (v.isNotBlank()) namesList.add(normalizeShiftLabel(v))
+                                        }
+                                        else -> r.skipValue()
+                                    }
+                                }
+                                r.endObject()
+                                if (dt.isNotBlank() && namesList.isNotEmpty()) {
+                                    val joined = namesList.distinct().joinToString(" / ")
+                                    val isOffDay = namesList.any { it.equals("Off", true) || it.equals("Leave", true) }
+                                    dao.upsertShiftDay(ShiftDayEntity(dt, joined, "#72639C", isOffDay))
                                     shiftsCount++
                                 }
                             } else r.skipValue()
@@ -287,11 +351,23 @@ object BackupManager {
                     r.beginObject()
                     while (r.hasNext()) {
                         when (r.nextName()) {
-                            "db", "data" -> if (r.peek() == JsonToken.BEGIN_OBJECT) parseContainerObject(r) else r.skipValue()
+                            "db", "data", "dicts", "dictionaries" -> if (r.peek() == JsonToken.BEGIN_OBJECT) parseContainerObject(r) else r.skipValue()
                             "reports" -> if (r.peek() == JsonToken.BEGIN_ARRAY) parseReportsArray(r) else r.skipValue()
                             "machines", "machinesDict", "machinesDictJson" -> parseMachinesNode(r)
                             "faults", "faultsDict", "faultsDictJson" -> parseFaultsNode(r)
                             "shifts", "shiftDays", "calendar" -> parseShiftsNode(r)
+                            "shiftTemplates", "templates" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                r.beginArray()
+                                while (r.hasNext()) {
+                                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                                        val tm = readMap(r)
+                                        val tid = tm["id"] ?: ""
+                                        val tname = tm["name"] ?: ""
+                                        if (tid.isNotBlank() && tname.isNotBlank()) shiftIdMap[tid.lowercase()] = tname
+                                    } else r.skipValue()
+                                }
+                                r.endArray()
+                            } else r.skipValue()
                             "leaves" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
                                 r.beginArray()
                                 while (r.hasNext()) {

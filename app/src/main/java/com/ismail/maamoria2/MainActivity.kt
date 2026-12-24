@@ -41,8 +41,13 @@ import com.ismail.maamoria2.ui.screens.*
 import com.ismail.maamoria2.ui.theme.*
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
+       override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
         val db = AppDatabase.getDatabase(this)
         val settingsStore = SettingsStore(this)
 
@@ -52,7 +57,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
 
 @Composable
 fun MaamoriaAppRoot(db: AppDatabase, settingsStore: SettingsStore) {

@@ -220,6 +220,7 @@ object ExportManager {
                 y += rowH
             }
         }
+
         if (report.signatureBase64.isNotBlank()) {
             try {
                 val cleanB64 = report.signatureBase64.substringAfter(",")
@@ -244,50 +245,74 @@ object ExportManager {
         }
         pdf.close()
     }
-
-    fun exportReportsCsv(context: Context, reports: List<DailyReportEntity>, filename: String = "reports.csv") {
-        val sb = StringBuilder("\uFEFF")
-        sb.append(csvRow(listOf("التاريخ", "اليوم", "قائد الطقم", "الفني", "السائق", "السيارة", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")))
+    fun exportReportsCsv(context: Context, reports: List<DailyReportEntity>, filename: String = "reports.xls") {
+        val xlsName = filename.replace(".csv", ".xls", ignoreCase = true)
+        val headers = listOf("م", "التاريخ", "اليوم", "قائد الطقم", "الفني", "السائق", "رقم السيارة", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")
+        val rows = mutableListOf<List<String>>()
+        var rowNum = 1
         reports.forEach { r ->
             val visits = DomainLogic.parseVisits(r.visitsJson)
             if (visits.isEmpty()) {
-                sb.append(csvRow(listOf(r.date, r.dayName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, "", "", "", "", "", "")))
+                rows.add(listOf("${rowNum++}", r.date, r.dayName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, "-", "-", "-", "-", "-", "-"))
             } else {
                 visits.forEach { v ->
-                    sb.append(csvRow(listOf(r.date, r.dayName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, v.machineName, v.machineNumber, v.visitType, v.startTime, v.endTime, v.notes)))
+                    rows.add(listOf("${rowNum++}", r.date, r.dayName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, v.machineName, v.machineNumber, v.visitType, v.startTime, v.endTime, v.notes))
                 }
             }
         }
-        saveAndShareFile(context, filename, "text/csv") { out ->
-            out.write(sb.toString().toByteArray(Charsets.UTF_8))
+        val html = buildStyledExcelHtml("تقرير المأموريات والماكينات", headers, rows)
+        saveAndShareFile(context, xlsName, "application/vnd.ms-excel") { out ->
+            out.write(html.toByteArray(Charsets.UTF_8))
         }
     }
 
-    fun exportShiftsCsv(context: Context, shifts: List<ShiftDayEntity>, filename: String = "shifts.csv") {
-        val sb = StringBuilder("\uFEFF")
-        sb.append(csvRow(listOf("التاريخ", "الشيفتات", "ملاحظات")))
-        shifts.sortedBy { it.date }.forEach { s ->
-            sb.append(csvRow(listOf(s.date, s.shiftType, s.notes)))
+    fun exportShiftsCsv(context: Context, shifts: List<ShiftDayEntity>, filename: String = "shifts.xls") {
+        val xlsName = filename.replace(".csv", ".xls", ignoreCase = true)
+        val headers = listOf("م", "التاريخ", "الشيفتات", "ملاحظات")
+        val rows = shifts.sortedBy { it.date }.mapIndexed { i, s ->
+            listOf("${i + 1}", s.date, s.shiftType, s.notes)
         }
-        saveAndShareFile(context, filename, "text/csv") { out ->
-            out.write(sb.toString().toByteArray(Charsets.UTF_8))
-        }
-    }
-
-    fun exportPenaltiesCsv(context: Context, penalties: List<PenaltyEntity>, filename: String = "penalties.csv") {
-        val sb = StringBuilder("\uFEFF")
-        sb.append(csvRow(listOf("النوع", "التاريخ", "الوقت", "أيام", "المبلغ", "رقم القرار", "الحالة", "السبب")))
-        penalties.forEach { p ->
-            sb.append(csvRow(listOf(p.type, p.date, p.time, p.days.toString(), p.amount.toString(), p.refNumber, p.status, p.reason)))
-        }
-        saveAndShareFile(context, filename, "text/csv") { out ->
-            out.write(sb.toString().toByteArray(Charsets.UTF_8))
+        val html = buildStyledExcelHtml("جدول الشيفتات", headers, rows)
+        saveAndShareFile(context, xlsName, "application/vnd.ms-excel") { out ->
+            out.write(html.toByteArray(Charsets.UTF_8))
         }
     }
 
-    private fun csvRow(cols: List<String>): String {
-        val quote = "\""
-        return cols.joinToString(",") { quote + it.replace(quote, quote + quote) + quote } + "\n"
+    fun exportPenaltiesCsv(context: Context, penalties: List<PenaltyEntity>, filename: String = "penalties.xls") {
+        val xlsName = filename.replace(".csv", ".xls", ignoreCase = true)
+        val headers = listOf("م", "النوع", "التاريخ", "الوقت", "أيام", "المبلغ (ج.م)", "رقم القرار", "الحالة", "السبب")
+        val rows = penalties.mapIndexed { i, p ->
+            listOf("${i + 1}", p.type, p.date, p.time, p.days.toString(), p.amount.toString(), p.refNumber, p.status, p.reason)
+        }
+        val html = buildStyledExcelHtml("سجل الجزاءات والمخالفات", headers, rows)
+        saveAndShareFile(context, xlsName, "application/vnd.ms-excel") { out ->
+            out.write(html.toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    private fun buildStyledExcelHtml(title: String, headers: List<String>, rows: List<List<String>>): String {
+        fun esc(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").ifBlank { "-" }
+        return buildString {
+            append("\uFEFF")
+            append("<html xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:x=\"urn:schemas-microsoft-com:office:excel\" dir=\"rtl\">")
+            append("<head><meta charset=\"UTF-8\"></head><body>")
+            append("<table border=\"1\" cellspacing=\"0\" cellpadding=\"6\" style=\"border-collapse:collapse;font-family:Arial,sans-serif;font-size:12pt;text-align:center;\">")
+            append("<tr><th colspan=\"${headers.size}\" style=\"background-color:#0F172A;color:#FFFFFF;font-size:14pt;padding:10px;\">${esc(title)}</th></tr>")
+            append("<tr>")
+            headers.forEach { h ->
+                append("<th style=\"background-color:#1E3A8A;color:#FFFFFF;font-weight:bold;padding:8px;\">${esc(h)}</th>")
+            }
+            append("</tr>")
+            rows.forEachIndexed { idx, row ->
+                val bg = if (idx % 2 == 1) "#F1F5F9" else "#FFFFFF"
+                append("<tr style=\"background-color:$bg;\">")
+                row.forEach { cell ->
+                    append("<td style=\"padding:6px;mso-number-format:'\\@';\">${esc(cell)}</td>")
+                }
+                append("</tr>")
+            }
+            append("</table></body></html>")
+        }
     }
 
     private fun saveAndShareFile(

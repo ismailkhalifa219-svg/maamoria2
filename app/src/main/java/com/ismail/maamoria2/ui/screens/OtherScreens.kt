@@ -10,10 +10,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -21,13 +25,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ismail.maamoria2.data.*
 import com.ismail.maamoria2.domain.BackupManager
 import com.ismail.maamoria2.domain.DomainLogic
@@ -162,32 +171,113 @@ fun DocsTabScreen(db: AppDatabase) {
                 Text("${doc.category} | ${doc.date} | ${paths.size} صورة ${if (doc.linkTag.isNotBlank()) "| ربط: ${doc.linkTag}" else ""}", color = AppSubtle, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (paths.isNotEmpty()) MiniActionButton("معاينة الكل (${paths.size})", highlight = true) { previewImages = paths; previewIdx = 0 }
+                    if (paths.isNotEmpty()) MiniActionButton("معاينة ملء الشاشة (${paths.size})", highlight = true) { previewImages = paths; previewIdx = 0 }
                     MiniActionButton("حذف", isDanger = true) { scope.launch { dao.deleteDocument(doc) } }
                 }
             }
         }
     }
     if (previewImages.isNotEmpty()) {
-        val safeIdx = previewIdx.coerceIn(0, previewImages.lastIndex)
-        val bmp = remember(previewImages[safeIdx]) { BitmapFactory.decodeFile(previewImages[safeIdx]) }
-        AlertDialog(
-            onDismissRequest = { previewImages = emptyList() },
-            containerColor = AppSurface,
-            title = {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("صفحة ${safeIdx + 1} من ${previewImages.size}", color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    if (previewImages.size > 1) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            MiniActionButton("◀ السابق") { if (safeIdx > 0) previewIdx = safeIdx - 1 }
-                            MiniActionButton("التالي ▶") { if (safeIdx < previewImages.lastIndex) previewIdx = safeIdx + 1 }
-                        }
+        FullScreenImageViewer(images = previewImages, initialPage = previewIdx, onDismiss = { previewImages = emptyList() })
+    }
+}
+@Composable
+fun FullScreenImageViewer(images: List<String>, initialPage: Int, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, images.lastIndex)) { images.size }
+        var currentScale by remember { mutableFloatStateOf(1f) }
+
+        LaunchedEffect(pagerState.currentPage) { currentScale = 1f }
+
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = currentScale <= 1.05f,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                var scale by remember(page) { mutableFloatStateOf(1f) }
+                var offset by remember(page) { mutableStateOf(Offset.Zero) }
+
+                LaunchedEffect(pagerState.currentPage) {
+                    if (pagerState.currentPage != page) {
+                        scale = 1f
+                        offset = Offset.Zero
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { previewImages = emptyList() }) { Text("إغلاق", color = TabColorDocs) } },
-            text = { bmp?.let { Image(bitmap = it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) } }
-        )
+
+                val bmp = remember(images[page]) { BitmapFactory.decodeFile(images[page]) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(page) {
+                            detectTapGestures(onDoubleTap = {
+                                if (scale > 1f) {
+                                    scale = 1f; offset = Offset.Zero; currentScale = 1f
+                                } else {
+                                    scale = 2.5f; currentScale = 2.5f
+                                }
+                            })
+                        }
+                        .pointerInput(page, scale) {
+                            if (scale > 1f) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                    scale = newScale
+                                    currentScale = newScale
+                                    if (newScale > 1f) offset += pan else offset = Offset.Zero
+                                }
+                            } else {
+                                detectTransformGestures { _, _, zoom, _ ->
+                                    if (zoom > 1.02f) {
+                                        val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                        scale = newScale
+                                        currentScale = newScale
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    bmp?.let {
+                        Image(
+                            bitmap = it.asImageBitmap(),
+                            contentDescription = "صفحة ${page + 1}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y
+                                )
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(Color(0x99000000))
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "صفحة ${pagerState.currentPage + 1} من ${images.size}  (اسحب للتنقل • لمستين للزووم)",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                MiniActionButton("✕ إغلاق", isDanger = true, onClick = onDismiss)
+            }
+        }
     }
 }
 @Composable

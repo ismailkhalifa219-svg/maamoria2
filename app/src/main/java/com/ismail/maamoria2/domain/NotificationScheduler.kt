@@ -32,17 +32,18 @@ class AlertReceiver : BroadcastReceiver() {
 }
 
 object NotificationScheduler {
-    private const val CHANNEL_ID = "maamoria_alerts"
+    private const val CHANNEL_ID = "maamoria_alerts_high"
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "تنبيهات مأمورية",
+                "تنبيهات مأمورية الهامة",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "تذكير أيام العمل والتنبيهات الهامة"
                 enableVibration(true)
+                enableLights(true)
             }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
@@ -54,7 +55,7 @@ object NotificationScheduler {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            Toast.makeText(context, "يرجى السماح بالإشعارات من إعدادات الهاتف", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "يرجى السماح بالإشعارات للتطبيق من إعدادات الهاتف", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -69,11 +70,16 @@ object NotificationScheduler {
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingTap)
 
-        NotificationManagerCompat.from(context).notify(id, builder.build())
+        try {
+            NotificationManagerCompat.from(context).notify(id, builder.build())
+        } catch (e: Exception) {
+            Toast.makeText(context, "تعذر إظهار الإشعار: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun scheduleShaveReminders(
@@ -85,7 +91,6 @@ object NotificationScheduler {
         ensureChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-        // إلغاء التنبيهات القديمة
         for (i in 1..30) {
             val cancelIntent = Intent(context, AlertReceiver::class.java)
             val pi = PendingIntent.getBroadcast(
@@ -124,8 +129,17 @@ object NotificationScheduler {
                     val pi = PendingIntent.getBroadcast(
                         context, 71000 + offset, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
-                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
-                    scheduledCount++
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                        } else {
+                            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                        }
+                        scheduledCount++
+                    } catch (_: Exception) {
+                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                        scheduledCount++
+                    }
                 }
             }
         }

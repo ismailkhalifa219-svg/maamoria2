@@ -276,9 +276,7 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
         Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(14.dp)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("profile" to "الحساب", "alerts" to "التنبيهات", "dicts" to "القواميس", "backup" to "النسخ").forEach { (k, label) ->
                 val active = subSec == k
-                Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (active) TabColorSettings else Color.Transparent).clickable { subSec = k }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (active) AppOuterBg else AppSubtle)
-                }
+                Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (active) TabColorSettings else Color.Transparent).clickable { subSec = k }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) { Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (active) AppOuterBg else AppSubtle) }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -326,7 +324,41 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                 "dicts" -> item {
                     var mBulk by remember { mutableStateOf("") }
                     var fBulk by remember { mutableStateOf("") }
-                    val dictImporter = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? -> uri?.let { scope.launch { BackupManager.importDictsJson(context, it, settingsStore, settings) } } }
+                    var dictSearch by remember { mutableStateOf("") }
+                    var editingMachineCode by remember { mutableStateOf<String?>(null) }
+                    var editMachineNewCode by remember { mutableStateOf("") }
+                    var editMachineNewName by remember { mutableStateOf("") }
+                    var editingFaultOld by remember { mutableStateOf<String?>(null) }
+                    var editFaultNew by remember { mutableStateOf("") }
+
+                    val dictImporter = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+                        uri?.let { scope.launch { BackupManager.importDictsJson(context, it, settingsStore, settings) } }
+                    }
+
+                    val machinesList = remember(settings.machinesDictJson, dictSearch) {
+                        val list = mutableListOf<Pair<String, String>>()
+                        try {
+                            val obj = JSONObject(settings.machinesDictJson)
+                            obj.keys().forEach { k ->
+                                val v = obj.optString(k)
+                                if (dictSearch.isBlank() || k.contains(dictSearch, true) || v.contains(dictSearch, true)) list.add(k to v)
+                            }
+                        } catch (_: Exception) { }
+                        list.sortedBy { it.first.toIntOrNull() ?: Int.MAX_VALUE }
+                    }
+
+                    val faultsList = remember(settings.faultsDictJson, dictSearch) {
+                        val list = mutableListOf<String>()
+                        try {
+                            val arr = JSONArray(settings.faultsDictJson)
+                            for (i in 0 until arr.length()) {
+                                val f = arr.getString(i)
+                                if (dictSearch.isBlank() || f.contains(dictSearch, true)) list.add(f)
+                            }
+                        } catch (_: Exception) { }
+                        list
+                    }
+
                     SectionCard(title = "قواميس الماكينات والأعطال", accentColor = TabColorSettings) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = { BackupManager.exportDictsJson(context, settings) }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, TabColorSettings)) { Text("تصدير القواميس JSON", color = TabColorSettings, fontSize = 11.sp) }
@@ -341,7 +373,11 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                             var added = 0
                             mBulk.lines().forEach { line ->
                                 val parts = line.split(",", "،", "\t")
-                                if (parts.size >= 2) { val code = DomainLogic.normalizeCode(parts[0]); val nm = parts[1].trim(); if (code.isNotBlank() && nm.isNotBlank()) { obj.put(code, nm); added++ } }
+                                if (parts.size >= 2) {
+                                    val code = DomainLogic.normalizeCode(parts[0])
+                                    val nm = parts[1].trim()
+                                    if (code.isNotBlank() && nm.isNotBlank()) { obj.put(code, nm); added++ }
+                                }
                             }
                             if (added > 0) { scope.launch { settingsStore.saveSettings(settings.copy(machinesDictJson = obj.toString())) }; mBulk = ""; Toast.makeText(context, "تم حفظ $added ماكينة", Toast.LENGTH_SHORT).show() }
                         }
@@ -353,11 +389,102 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                             val arr = try { JSONArray(settings.faultsDictJson) } catch (_: Exception) { JSONArray() }
                             val existing = (0 until arr.length()).map { arr.getString(it) }.toMutableSet()
                             var added = 0
-                            fBulk.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach {
-                                if (existing.add(it)) { arr.put(it); added++ }
-                            }
+                            fBulk.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { if (existing.add(it)) { arr.put(it); added++ } }
                             if (added > 0) { scope.launch { settingsStore.saveSettings(settings.copy(faultsDictJson = arr.toString())) }; fBulk = ""; Toast.makeText(context, "تم حفظ $added عطل", Toast.LENGTH_SHORT).show() }
                         }
+                        HorizontalDivider(color = AppBorder, modifier = Modifier.padding(vertical = 10.dp))
+                        DarkTextField(value = dictSearch, onValueChange = { dictSearch = it }, label = "بحث في القواميس (رقم مكنة، اسم، عطل)...", modifier = Modifier.fillMaxWidth())
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text("الماكينات المسجلة (${machinesList.size}):", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TabColorDaily)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            machinesList.forEach { (code, name) ->
+                                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(10.dp)).padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("#$code", fontWeight = FontWeight.ExtraBold, color = TabColorDaily, fontSize = 12.sp)
+                                        Text(name, color = AppText, fontSize = 12.sp)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        MiniActionButton("تعديل") { editingMachineCode = code; editMachineNewCode = code; editMachineNewName = name }
+                                        MiniActionButton("حذف", isDanger = true) {
+                                            val obj = try { JSONObject(settings.machinesDictJson) } catch (_: Exception) { JSONObject() }
+                                            obj.remove(code)
+                                            scope.launch { settingsStore.saveSettings(settings.copy(machinesDictJson = obj.toString())) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("الأعطال المسجلة (${faultsList.size}):", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD6B67C))
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            faultsList.forEach { fault ->
+                                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(10.dp)).padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(fault, color = AppText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        MiniActionButton("تعديل") { editingFaultOld = fault; editFaultNew = fault }
+                                        MiniActionButton("حذف", isDanger = true) {
+                                            val arr = JSONArray()
+                                            faultsList.filter { it != fault }.forEach { arr.put(it) }
+                                            scope.launch { settingsStore.saveSettings(settings.copy(faultsDictJson = arr.toString())) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (editingMachineCode != null) {
+                        AlertDialog(
+                            onDismissRequest = { editingMachineCode = null }, containerColor = AppSurface,
+                            title = { Text("تعديل الماكينة", color = AppText, fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DarkTextField(value = editMachineNewCode, onValueChange = { editMachineNewCode = DomainLogic.normalizeCode(it) }, label = "رقم المكنة", modifier = Modifier.fillMaxWidth())
+                                    DarkTextField(value = editMachineNewName, onValueChange = { editMachineNewName = it }, label = "اسم المكنة", modifier = Modifier.fillMaxWidth())
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    val oldC = editingMachineCode ?: return@TextButton
+                                    val newC = DomainLogic.normalizeCode(editMachineNewCode)
+                                    val newN = editMachineNewName.trim()
+                                    if (newC.isNotBlank() && newN.isNotBlank()) {
+                                        val obj = try { JSONObject(settings.machinesDictJson) } catch (_: Exception) { JSONObject() }
+                                        obj.remove(oldC); obj.put(newC, newN)
+                                        scope.launch { settingsStore.saveSettings(settings.copy(machinesDictJson = obj.toString())) }
+                                    }
+                                    editingMachineCode = null
+                                }) { Text("حفظ", color = TabColorDaily) }
+                            },
+                            dismissButton = { TextButton(onClick = { editingMachineCode = null }) { Text("إلغاء", color = AppSubtle) } }
+                        )
+                    }
+
+                    if (editingFaultOld != null) {
+                        AlertDialog(
+                            onDismissRequest = { editingFaultOld = null }, containerColor = AppSurface,
+                            title = { Text("تعديل العطل", color = AppText, fontWeight = FontWeight.Bold) },
+                            text = { DarkTextField(value = editFaultNew, onValueChange = { editFaultNew = it }, label = "اسم العطل", modifier = Modifier.fillMaxWidth()) },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    val oldF = editingFaultOld ?: return@TextButton
+                                    val newF = editFaultNew.trim()
+                                    if (newF.isNotBlank()) {
+                                        val arr = JSONArray()
+                                        try {
+                                            val oldArr = JSONArray(settings.faultsDictJson)
+                                            for (i in 0 until oldArr.length()) { val item = oldArr.getString(i); arr.put(if (item == oldF) newF else item) }
+                                        } catch (_: Exception) { }
+                                        scope.launch { settingsStore.saveSettings(settings.copy(faultsDictJson = arr.toString())) }
+                                    }
+                                    editingFaultOld = null
+                                }) { Text("حفظ", color = TabColorDaily) }
+                            },
+                            dismissButton = { TextButton(onClick = { editingFaultOld = null }) { Text("إلغاء", color = AppSubtle) } }
+                        )
                     }
                 }
                 "backup" -> item {

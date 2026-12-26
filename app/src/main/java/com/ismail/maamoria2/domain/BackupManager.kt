@@ -283,7 +283,8 @@ object BackupManager {
                                     0L, dt, src["dayName"] ?: DomainLogic.getArabicDayName(dt),
                                     src["teamLeader"] ?: "", src["technician"] ?: "", src["secondTechnician"] ?: "",
                                     src["driverName"] ?: "", src["vehicleNumber"] ?: "", src["guard"] ?: "",
-                                    src["departureTime"] ?: "", src["returnTime"] ?: "", sig, visitsStr
+                                    src["departureTime"] ?: "", src["returnTime"] ?: "", "", sig, visitsStr
+
                                 )
                             )
                             repsCount++

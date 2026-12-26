@@ -277,18 +277,13 @@ object DomainLogic {
         val dictLookup = machinesDict.entries.associate { (k, v) -> normalizeCode(k).lowercase() to (normalizeCode(k) to v) }
         val tokenRegex = Regex("""[A-Za-z0-9_-]+""")
 
-        fun detectFaultInText(text: String, machineCode: String, machineName: String): String {
-            val matchedDictFaults = faultsDict.filter { f -> f.isNotBlank() && text.contains(f, ignoreCase = true) }
-            if (matchedDictFaults.isNotEmpty()) return matchedDictFaults.joinToString(" + ")
-
-            val cleaned = text
-                .replace(machineCode, "", ignoreCase = true)
-                .replace(machineName, "", ignoreCase = true)
-                .replace(Regex("""[#:\-\|\(\)\[\]•*،,]"""), " ")
-                .replace(Regex("""\s+"""), " ")
-                .trim()
-            if (cleaned.length in 3..60 && !cleaned.all { it.isDigit() }) return cleaned
-            return ""
+        fun matchRegisteredFaultsOnly(text: String): String {
+            if (text.isBlank()) return ""
+            val matched = faultsDict
+                .map { it.trim() }
+                .filter { f -> f.isNotBlank() && text.contains(f, ignoreCase = true) }
+                .distinct()
+            return matched.joinToString(" + ")
         }
 
         lines.forEachIndexed { idx, line ->
@@ -306,10 +301,9 @@ object DomainLogic {
                     dictLookup.containsKey(m.value.trim('#', '-', ':', '.', ',', '(', ')').lowercase())
                 }
                 codesInLine.forEach { (code, name) ->
-                    var fault = detectFaultInText(line, code, name)
+                    var fault = matchRegisteredFaultsOnly(line)
                     if (fault.isBlank() && nextLine.isNotBlank() && !nextLineHasMachine) {
-                        fault = faultsDict.firstOrNull { f -> f.isNotBlank() && nextLine.contains(f, ignoreCase = true) }
-                            ?: nextLine.take(60)
+                        fault = matchRegisteredFaultsOnly(nextLine)
                     }
                     extractedVisits.add(
                         MachineVisitItem(

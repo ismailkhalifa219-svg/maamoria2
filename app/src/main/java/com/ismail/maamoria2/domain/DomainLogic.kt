@@ -75,7 +75,6 @@ object DomainLogic {
         val m = safe % 60
         return if (h == 0) "${m}m" else "${h}h ${m}m"
     }
-
     fun isQuietHoursNow(settings: UserSettings): Boolean {
         if (!settings.quietHours) return false
         val now = LocalTime.now()
@@ -154,7 +153,6 @@ object DomainLogic {
         }
         return gap
     }
-
     fun buildTimeWarnings(departureTime: String, returnTime: String, visits: List<MachineVisitItem>): List<String> {
         val warnings = mutableListOf<String>()
         val depM = toMinutes(departureTime)
@@ -235,7 +233,6 @@ object DomainLogic {
         val preview = dueList.take(6).joinToString("، ") + if (dueList.size > 6) " ..." else ""
         return "صيانة دورية مستحقة (+60 يوم): $preview"
     }
-
     fun parseLinesMap(linesDictJson: String): LinkedHashMap<String, List<String>> {
         val map = LinkedHashMap<String, List<String>>()
         try {
@@ -273,25 +270,53 @@ object DomainLogic {
         knownVehicles: List<String>
     ): SmartImportResult {
         val normalizedText = normalizeCode(rawText)
-        val lines = normalizedText.lines()
+        val lines = normalizedText.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val addedCodes = linkedSetOf<String>()
         val extractedVisits = mutableListOf<MachineVisitItem>()
 
         val dictLookup = machinesDict.entries.associate { (k, v) -> normalizeCode(k).lowercase() to (normalizeCode(k) to v) }
         val tokenRegex = Regex("""[A-Za-z0-9_-]+""")
 
-        lines.forEach { line ->
-            val lineFault = faultsDict.firstOrNull { f -> f.isNotBlank() && line.contains(f, ignoreCase = true) } ?: ""
+        fun detectFaultInText(text: String, machineCode: String, machineName: String): String {
+            val matchedDictFaults = faultsDict.filter { f -> f.isNotBlank() && text.contains(f, ignoreCase = true) }
+            if (matchedDictFaults.isNotEmpty()) return matchedDictFaults.joinToString(" + ")
+
+            val cleaned = text
+                .replace(machineCode, "", ignoreCase = true)
+                .replace(machineName, "", ignoreCase = true)
+                .replace(Regex("""[#:\-\|\(\)\[\]•*،,]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            if (cleaned.length in 3..60 && !cleaned.all { it.isDigit() }) return cleaned
+            return ""
+        }
+
+        lines.forEachIndexed { idx, line ->
+            val codesInLine = mutableListOf<Pair<String, String>>()
             tokenRegex.findAll(line).forEach { m ->
                 val token = m.value.trim('#', '-', ':', '.', ',', '(', ')').lowercase()
                 val matched = dictLookup[token]
                 if (matched != null && addedCodes.add(matched.first.lowercase())) {
+                    codesInLine.add(matched)
+                }
+            }
+            if (codesInLine.isNotEmpty()) {
+                val nextLine = lines.getOrNull(idx + 1).orEmpty()
+                val nextLineHasMachine = tokenRegex.findAll(nextLine).any { m ->
+                    dictLookup.containsKey(m.value.trim('#', '-', ':', '.', ',', '(', ')').lowercase())
+                }
+                codesInLine.forEach { (code, name) ->
+                    var fault = detectFaultInText(line, code, name)
+                    if (fault.isBlank() && nextLine.isNotBlank() && !nextLineHasMachine) {
+                        fault = faultsDict.firstOrNull { f -> f.isNotBlank() && nextLine.contains(f, ignoreCase = true) }
+                            ?: nextLine.take(60)
+                    }
                     extractedVisits.add(
                         MachineVisitItem(
-                            id = System.nanoTime().toString() + "_" + matched.first,
-                            machineNumber = matched.first,
-                            machineName = matched.second,
-                            visitType = lineFault,
+                            id = System.nanoTime().toString() + "_" + code,
+                            machineNumber = code,
+                            machineName = name,
+                            visitType = fault,
                             startTime = "",
                             endTime = "",
                             notes = ""
@@ -324,9 +349,7 @@ object DomainLogic {
             }
         }
         if (points.isEmpty()) return null
-        if (points.size == 1) {
-            return Uri.parse("geo:0,0?q=${Uri.encode(points.first())}")
-        }
+        if (points.size == 1) return Uri.parse("geo:0,0?q=${Uri.encode(points.first())}")
         val dest = Uri.encode(points.last())
         val waypoints = points.dropLast(1).joinToString("|") { Uri.encode(it) }
         return Uri.parse("https://google.com")
@@ -338,4 +361,3 @@ object DomainLogic {
         return if (match != null) "${match.groupValues[1]},${match.groupValues[2]}" else rawLoc
     }
 }
-

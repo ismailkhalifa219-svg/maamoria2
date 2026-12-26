@@ -1,6 +1,7 @@
 package com.ismail.maamoria2.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ismail.maamoria2.data.*
@@ -42,7 +44,6 @@ private data class SuperShiftItem(
     val isOff: Boolean,
     val isFixed: Boolean
 )
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (String) -> Unit = {}) {
@@ -57,11 +58,11 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
 
     val fixedShifts = remember {
         listOf(
-            SuperShiftItem(-1L, "Morning Shift", "Morning", "07:00", "15:00", "#e0af68", false, true),
-            SuperShiftItem(-2L, "Night Shift", "Night", "15:00", "23:00", "#bb9af7", false, true),
-            SuperShiftItem(-3L, "Day Shift", "Day", "07:00", "23:00", "#7aa2f7", false, true),
-            SuperShiftItem(-4L, "Off", "Off", "00:00", "00:00", "#565f89", true, true),
-            SuperShiftItem(-5L, "Leave", "Leave", "00:00", "00:00", "#9ece6a", true, true)
+            SuperShiftItem(-1L, "Morning Shift", "Morning", "07:00", "15:00", "#C99E57", false, true),
+            SuperShiftItem(-2L, "Night Shift", "Night", "15:00", "23:00", "#987DC9", false, true),
+            SuperShiftItem(-3L, "Day Shift", "Day", "07:00", "23:00", "#5E86C7", false, true),
+            SuperShiftItem(-4L, "Off", "Off", "00:00", "00:00", "#5A6577", true, true),
+            SuperShiftItem(-5L, "Leave", "Leave", "00:00", "00:00", "#6E9E63", true, true)
         )
     }
 
@@ -106,15 +107,22 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                 }
             }) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppSurfaceDark).padding(6.dp),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max).clip(RoundedCornerShape(10.dp)).background(AppSurfaceDark).padding(6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatBox("أيام العمل", "$workDaysCount", Modifier.weight(1f))
-                    StatBox("الراحة/الإجازة", "$offDaysCount", Modifier.weight(1f))
-                    StatBox("الساعات", "%.1f س".format(totalMonthHours), Modifier.weight(1f))
-                    ExportActionBtn("Excel", BtnExcelColor, Modifier.width(64.dp)) {
-                        ExportManager.exportShiftsCsv(context, shiftsInMonth, "shifts-$yearMonthStr.xls")
+                    StatBox("أيام العمل", "$workDaysCount", Modifier.weight(1f).fillMaxHeight())
+                    StatBox("الراحة/الإجازة", "$offDaysCount", Modifier.weight(1f).fillMaxHeight())
+                    StatBox("الساعات", "%.1f س".format(totalMonthHours), Modifier.weight(1f).fillMaxHeight())
+                    Button(
+                        onClick = { ExportManager.exportShiftsCsv(context, shiftsInMonth, "shifts-$yearMonthStr.xls") },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4E806C), contentColor = Color.White),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color(0xFF6BA38D)),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(0.85f).fillMaxHeight()
+                    ) {
+                        Text("Excel", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -126,15 +134,14 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-
                 val firstDay = currentMonth.atDay(1)
                 val offset = (firstDay.dayOfWeek.value + 1) % 7
                 val daysInMonth = currentMonth.lengthOfMonth()
                 val totalCells = ((offset + daysInMonth + 6) / 7) * 7
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     for (row in 0 until (totalCells / 7)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
                             for (col in 0 until 7) {
                                 val idx = row * 7 + col
                                 val dayNum = idx - offset + 1
@@ -143,17 +150,29 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                                     val shift = shiftsMap[iso]
                                     val isSelected = selectedDate == iso
                                     val isToday = iso == DomainLogic.todayIso()
+                                    val hasShift = shift != null && shift.shiftType.isNotBlank()
                                     val badgeColor = try {
-                                        if (shift != null) Color(android.graphics.Color.parseColor(shift.colorHex)) else Color.Transparent
+                                        if (hasShift) Color(android.graphics.Color.parseColor(shift!!.colorHex)) else Color.Transparent
                                     } catch (_: Exception) { TabColorShifts }
 
-                                    Column(
-                                        modifier = Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSelected) TabColorShifts.copy(alpha = 0.22f) else AppSurfaceDark)
+                                    Box(
+                                        modifier = Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(9.dp))
+                                            .background(
+                                                when {
+                                                    isSelected -> TabColorShifts.copy(alpha = 0.24f)
+                                                    hasShift -> badgeColor.copy(alpha = 0.14f)
+                                                    else -> AppSurfaceDark
+                                                }
+                                            )
                                             .border(
                                                 width = if (isSelected || isToday) 1.5.dp else 1.dp,
-                                                color = when { isSelected -> TabColorShifts; isToday -> TabColorDaily; else -> AppBorder },
-                                                shape = RoundedCornerShape(8.dp)
+                                                color = when {
+                                                    isSelected -> TabColorShifts
+                                                    isToday -> TabColorDaily
+                                                    hasShift -> badgeColor.copy(alpha = 0.55f)
+                                                    else -> AppBorder
+                                                },
+                                                shape = RoundedCornerShape(9.dp)
                                             )
                                             .combinedClickable(
                                                 onClick = {
@@ -174,7 +193,9 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                                                                 } else {
                                                                     dao.upsertShiftDay(ShiftDayEntity(iso, currentTypes.joinToString(" / "), brushItem.colorHex, brushItem.isOff, existing?.notes ?: ""))
                                                                 }
-                                                                NotificationScheduler.scheduleShaveReminders(context, settings, shiftsInMonth)
+                                                                val upcoming = dao.getUpcomingShifts(DomainLogic.todayIso())
+                                                                NotificationScheduler.scheduleShaveReminders(context, settings, upcoming)
+                                                                NotificationScheduler.scheduleShiftStartReminders(context, settings, upcoming, customTemplates)
                                                                 MaamoriaWidget.updateAllWidgets(context)
                                                             }
                                                         }
@@ -182,20 +203,35 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                                                 },
                                                 onLongClick = { selectedDate = iso }
                                             )
-                                            .padding(3.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.SpaceBetween
+                                            .padding(horizontal = 3.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text("$dayNum", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isToday) TabColorDaily else AppText)
-                                            if (shift != null && shift.notes.isNotBlank()) Text("★", fontSize = 9.sp, color = Color(0xFFFFD166))
+                                        if (shift != null && shift.notes.isNotBlank()) {
+                                            Text("★", fontSize = 8.sp, color = Color(0xFFD6B67C), modifier = Modifier.align(Alignment.TopEnd))
                                         }
-                                        if (shift != null && shift.shiftType.isNotBlank()) {
-                                            Box(
-                                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(badgeColor.copy(alpha = 0.9f)).padding(vertical = 1.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(shift.shiftType.take(7), fontSize = 8.sp, fontWeight = FontWeight.Bold, color = AppOuterBg, maxLines = 1)
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            Text(
+                                                text = "$dayNum",
+                                                fontSize = if (hasShift) 12.sp else 13.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isToday) TabColorDaily else AppText,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            if (hasShift) {
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                val shortTxt = shift!!.shiftType.split(" / ").joinToString("+") { part ->
+                                                    allShiftsList.firstOrNull { it.name.equals(part, true) }?.shortLabel ?: part.take(6)
+                                                }
+                                                Box(
+                                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(badgeColor.copy(alpha = 0.85f)).padding(vertical = 1.dp, horizontal = 2.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(shortTxt, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0E1318), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
                                             }
                                         }
                                     }
@@ -206,11 +242,10 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                         }
                     }
                 }
-                // شريط الشيفتات تحت التقويم في سطر واحد صغير بخلفية ملونة بدون ساعات
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     allShiftsList.forEach { item ->
@@ -218,30 +253,31 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                         val isBrushActive = activeBrushName == item.name
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (isBrushActive) tColor else tColor.copy(alpha = 0.32f))
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isBrushActive) tColor.copy(alpha = 0.88f) else AppSurfaceDark)
                                 .border(
-                                    width = if (isBrushActive) 2.dp else 1.dp,
-                                    color = if (isBrushActive) Color.White else tColor,
-                                    shape = RoundedCornerShape(7.dp)
+                                    width = if (isBrushActive) 1.5.dp else 1.dp,
+                                    color = if (isBrushActive) tColor else tColor.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(8.dp)
                                 )
                                 .clickable { activeBrushName = if (isBrushActive) null else item.name }
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            Box(modifier = Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(if (isBrushActive) Color(0xFF0E1318) else tColor))
                             Text(
                                 text = item.shortLabel,
-                                color = if (isBrushActive) AppOuterBg else AppText,
+                                color = if (isBrushActive) Color(0xFF0E1318) else AppText,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1
                             )
                             if (!item.isFixed) {
-                                Text("✎", color = if (isBrushActive) AppOuterBg else TabColorDaily, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                Text("✎", color = if (isBrushActive) Color(0xFF0E1318) else TabColorDaily, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
                                     editingTemplate = customTemplates.firstOrNull { it.id == item.id }; showTemplateDialog = true
                                 })
-                                Text("✕", color = if (isBrushActive) AppOuterBg else Color(0xFFE2A4B0), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clickable {
+                                Text("✕", color = if (isBrushActive) Color(0xFF0E1318) else Color(0xFFE2A4B0), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clickable {
                                     scope.launch {
                                         customTemplates.firstOrNull { it.id == item.id }?.let { dao.deleteShiftTemplate(it) }
                                         if (activeBrushName == item.name) activeBrushName = null
@@ -253,17 +289,16 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                     }
 
                     Box(
-                        modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(AppSurface2)
-                            .border(1.dp, TabColorShifts, RoundedCornerShape(7.dp))
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(AppSurfaceDark)
+                            .border(1.dp, TabColorShifts.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
                             .clickable { editingTemplate = null; showTemplateDialog = true }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Text("+", color = TabColorShifts, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("+ شيفت", color = TabColorShifts, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
         }
-
         item {
             val activeShift = shiftsMap[selectedDate]
             var dayNotes by remember(selectedDate, activeShift?.notes) { mutableStateOf(activeShift?.notes ?: "") }
@@ -287,7 +322,7 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                                 .border(1.dp, AppBorder, RoundedCornerShape(8.dp))
                                 .clickable { dayNotes = if (dayNotes.isBlank()) tag else "$dayNotes - $tag" }.padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center
-                        ) { Text("+ $tag", color = Color(0xFFFFD166), fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("+ $tag", color = Color(0xFFD6B67C), fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -321,8 +356,8 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                     allShiftsList.forEach { item ->
                         val tColor = try { Color(android.graphics.Color.parseColor(item.colorHex)) } catch (_: Exception) { TabColorShifts }
                         Box(
-                            modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(tColor.copy(alpha = 0.32f)).border(1.dp, tColor, RoundedCornerShape(7.dp))
-                                .clickable { cycleSequence.add(item.name) }.padding(horizontal = 8.dp, vertical = 5.dp)
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(AppSurfaceDark).border(1.dp, tColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                .clickable { cycleSequence.add(item.name) }.padding(horizontal = 9.dp, vertical = 6.dp)
                         ) { Text(item.shortLabel, color = AppText, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
@@ -344,10 +379,12 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                                 val name = cycleSequence[i % cycleSequence.size]
                                 val matched = allShiftsList.firstOrNull { it.name.equals(name, true) }
                                 val existingNote = shiftsMap[cur.toString()]?.notes ?: ""
-                                dao.upsertShiftDay(ShiftDayEntity(cur.toString(), matched?.name ?: name, matched?.colorHex ?: "#7aa2f7", matched?.isOff ?: name.equals("Off", true), existingNote))
+                                dao.upsertShiftDay(ShiftDayEntity(cur.toString(), matched?.name ?: name, matched?.colorHex ?: "#5E86C7", matched?.isOff ?: name.equals("Off", true), existingNote))
                                 cur = cur.plusDays(1); i++
                             }
-                            NotificationScheduler.scheduleShaveReminders(context, settings, shiftsInMonth)
+                            val upcoming = dao.getUpcomingShifts(DomainLogic.todayIso())
+                            NotificationScheduler.scheduleShaveReminders(context, settings, upcoming)
+                            NotificationScheduler.scheduleShiftStartReminders(context, settings, upcoming, customTemplates)
                             MaamoriaWidget.updateAllWidgets(context)
                             Toast.makeText(context, "تم توزيع الدورة (${cycleSequence.size} أيام) بنجاح", Toast.LENGTH_SHORT).show()
                         }
@@ -385,7 +422,7 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                 TextButton(onClick = {
                     val cleanName = tplName.trim()
                     if (cleanName.isNotBlank() && cleanName.lowercase() !in fixedNamesLower) {
-                        scope.launch { dao.upsertShiftTemplate(ShiftTemplateEntity(editingTemplate?.id ?: 0L, cleanName, tplStart, tplEnd, 0, if (tplIsOff) "#565f89" else "#7aa2f7", tplIsOff)) }
+                        scope.launch { dao.upsertShiftTemplate(ShiftTemplateEntity(editingTemplate?.id ?: 0L, cleanName, tplStart, tplEnd, 0, if (tplIsOff) "#5A6577" else "#5E86C7", tplIsOff)) }
                         showTemplateDialog = false
                     }
                 }) { Text("حفظ", color = TabColorShifts) }

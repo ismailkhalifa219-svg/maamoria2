@@ -31,8 +31,11 @@ data class UserSettings(
     val quietStart: String = "23:00",
     val quietEnd: String = "07:00",
     val machinesDictJson: String = "{}",
+    val linesDictJson: String = "{}",
     val faultsDictJson: String = "[]",
-    val machineLocationsJson: String = "{}"
+    val machineLocationsJson: String = "{}",
+    val shiftReminderEnabled: Boolean = false,
+    val shiftReminderMinutes: Int = 60
 )
 
 class SettingsStore(private val context: Context) {
@@ -59,8 +62,11 @@ class SettingsStore(private val context: Context) {
         val QUIET_START = stringPreferencesKey("quietStart")
         val QUIET_END = stringPreferencesKey("quietEnd")
         val MACHINES_DICT = stringPreferencesKey("machinesDictJson")
+        val LINES_DICT = stringPreferencesKey("linesDictJson")
         val FAULTS_DICT = stringPreferencesKey("faultsDictJson")
         val MACHINE_LOCATIONS = stringPreferencesKey("machineLocationsJson")
+        val SHIFT_REMINDER_ENABLED = booleanPreferencesKey("shiftReminderEnabled")
+        val SHIFT_REMINDER_MINUTES = intPreferencesKey("shiftReminderMinutes")
     }
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
         UserSettings(
@@ -86,8 +92,11 @@ class SettingsStore(private val context: Context) {
             quietStart = prefs[QUIET_START] ?: "23:00",
             quietEnd = prefs[QUIET_END] ?: "07:00",
             machinesDictJson = prefs[MACHINES_DICT] ?: "{}",
+            linesDictJson = prefs[LINES_DICT] ?: "{}",
             faultsDictJson = prefs[FAULTS_DICT] ?: "[]",
-            machineLocationsJson = prefs[MACHINE_LOCATIONS] ?: "{}"
+            machineLocationsJson = prefs[MACHINE_LOCATIONS] ?: "{}",
+            shiftReminderEnabled = prefs[SHIFT_REMINDER_ENABLED] ?: false,
+            shiftReminderMinutes = prefs[SHIFT_REMINDER_MINUTES] ?: 60
         )
     }
 
@@ -115,8 +124,11 @@ class SettingsStore(private val context: Context) {
             prefs[QUIET_START] = updated.quietStart
             prefs[QUIET_END] = updated.quietEnd
             prefs[MACHINES_DICT] = updated.machinesDictJson
+            prefs[LINES_DICT] = updated.linesDictJson
             prefs[FAULTS_DICT] = updated.faultsDictJson
             prefs[MACHINE_LOCATIONS] = updated.machineLocationsJson
+            prefs[SHIFT_REMINDER_ENABLED] = updated.shiftReminderEnabled
+            prefs[SHIFT_REMINDER_MINUTES] = updated.shiftReminderMinutes
         }
     }
 }

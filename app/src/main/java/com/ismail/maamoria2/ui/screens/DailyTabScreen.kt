@@ -617,12 +617,16 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
         }
     }
     if (showSmartImportDialog) {
+        val previewRes = remember(smartImportRawText, machinesDict, settings.linesDictJson, faultsDict) {
+            if (smartImportRawText.isBlank()) null
+            else DomainLogic.parseSmartImportText(smartImportRawText, machinesDict, settings.linesDictJson, faultsDict, crewNamesHistory, vehiclesHistory)
+        }
         AlertDialog(
             onDismissRequest = { showSmartImportDialog = false }, containerColor = AppSurface,
-            title = { Text("القارئ الذكي (بفلتر القاموس)", color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("القارئ الذكي (ماكينات + أعطال)", color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("اختر صورة أو الصق رسالة واتساب؛ سيتم استخراج الماكينات المسجلة في القاموس فقط وتجاهل أي أرقام أخرى.", color = AppSubtle, fontSize = 11.sp)
+                    Text("يستخرج الماكينات المسجلة في القاموس ويربط كل ماكينة بالعطل المكتوب معها تلقائياً.", color = AppSubtle, fontSize = 11.sp)
                     OutlinedButton(
                         onClick = { ocrLauncher.launch("image/*") },
                         border = BorderStroke(1.dp, TabColorDaily),
@@ -632,15 +636,27 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                         value = smartImportRawText,
                         onValueChange = { smartImportRawText = it },
                         label = { Text("النص المستخرج أو رسالة الواتساب...", fontSize = 11.sp) },
-                        modifier = Modifier.fillMaxWidth().height(130.dp),
+                        modifier = Modifier.fillMaxWidth().height(110.dp),
                         shape = RoundedCornerShape(11.dp),
                         colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = AppSurface2, unfocusedContainerColor = AppSurface2, focusedTextColor = AppText, unfocusedTextColor = AppText)
                     )
+                    if (previewRes != null && previewRes.visits.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(9.dp)).padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("المعاينة (${previewRes.visits.size} ماكينة):", color = TabColorDaily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            previewRes.visits.take(5).forEach { v ->
+                                val fTxt = if (v.visitType.isNotBlank()) " ← ${v.visitType}" else ""
+                                Text("• #${v.machineNumber} (${v.machineName})$fTxt", color = AppText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val res = DomainLogic.parseSmartImportText(smartImportRawText, machinesDict, settings.linesDictJson, faultsDict, crewNamesHistory, vehiclesHistory)
+                    val res = previewRes ?: return@TextButton
                     if (res.visits.isEmpty() && res.detectedLine.isBlank() && res.detectedCrew.isEmpty() && res.detectedVehicle.isBlank()) {
                         Toast.makeText(context, "لم يتم العثور على ماكينات مسجلة في القاموس داخل النص", Toast.LENGTH_LONG).show()
                     } else {
@@ -655,10 +671,10 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                             visits = (nonEmptyCurrent + brandNew).ifEmpty { res.visits }
                             expandedVisitId = visits.lastOrNull()?.id ?: ""
                         }
-                        Toast.makeText(context, "تم استيراد ${res.visits.size} ماكينة مطابقة للقاموس", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "تم استيراد ${res.visits.size} ماكينة بأعطالها", Toast.LENGTH_SHORT).show()
                         showSmartImportDialog = false
                     }
-                }) { Text("تحليل وإضافة للتقرير", color = TabColorDaily, fontWeight = FontWeight.Bold) }
+                }) { Text("إضافة للتقرير", color = TabColorDaily, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { showSmartImportDialog = false }) { Text("إلغاء", color = AppSubtle) } }
         )

@@ -380,19 +380,26 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                         border = BorderStroke(1.dp, TabColorDaily)
                     ) { Text("📷 استيراد (صورة / نص)", fontSize = 11.sp, color = TabColorDaily, fontWeight = FontWeight.Bold, maxLines = 1) }
 
-                    OutlinedButton(
+                                       OutlinedButton(
                         onClick = {
                             val routeUri = DomainLogic.buildDailyRouteMapUri(visits, machineLocations)
                             if (routeUri == null) {
                                 Toast.makeText(context, "أضف ماكينات في التقرير أولاً لعرض خط السير", Toast.LENGTH_SHORT).show()
                             } else {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, routeUri))
+                                val mapIntent = Intent(Intent.ACTION_VIEW, routeUri).apply {
+                                    setPackage("com.google.android.apps.maps")
+                                }
+                                try {
+                                    context.startActivity(mapIntent)
+                                } catch (_: Exception) {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, routeUri))
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, Color(0xFFD6B67C))
                     ) { Text("🗺️ خط السير اليومي", fontSize = 11.sp, color = Color(0xFFD6B67C), fontWeight = FontWeight.Bold, maxLines = 1) }
-                }
+             
                 if (timeWarnings.isNotEmpty()) WarningBanner(timeWarnings.joinToString("\n") { "- $it" })
                 maintenanceWarning?.let { WarningBanner(it) }
                 repeatAlertMsg?.let { WarningBanner(it, isDanger = true) }

@@ -1,10 +1,11 @@
 package com.ismail.maamoria2.ui.screens
 
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,7 +35,7 @@ import java.time.YearMonth
 private data class SuperShiftItem(
     val id: Long,
     val name: String,
-    val subtitle: String,
+    val shortLabel: String,
     val startTime: String,
     val endTime: String,
     val colorHex: String,
@@ -42,6 +43,7 @@ private data class SuperShiftItem(
     val isFixed: Boolean
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (String) -> Unit = {}) {
     val context = LocalContext.current
@@ -55,11 +57,11 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
 
     val fixedShifts = remember {
         listOf(
-            SuperShiftItem(-1L, "Morning Shift", "7 ص - 3 م", "07:00", "15:00", "#e0af68", false, true),
-            SuperShiftItem(-2L, "Night Shift", "3 م - 11 م", "15:00", "23:00", "#bb9af7", false, true),
-            SuperShiftItem(-3L, "Day Shift", "7 ص - 11 م", "07:00", "23:00", "#7aa2f7", false, true),
-            SuperShiftItem(-4L, "Off", "راحة", "00:00", "00:00", "#565f89", true, true),
-            SuperShiftItem(-5L, "Leave", "إجازة", "00:00", "00:00", "#9ece6a", true, true)
+            SuperShiftItem(-1L, "Morning Shift", "Morning", "07:00", "15:00", "#e0af68", false, true),
+            SuperShiftItem(-2L, "Night Shift", "Night", "15:00", "23:00", "#bb9af7", false, true),
+            SuperShiftItem(-3L, "Day Shift", "Day", "07:00", "23:00", "#7aa2f7", false, true),
+            SuperShiftItem(-4L, "Off", "Off", "00:00", "00:00", "#565f89", true, true),
+            SuperShiftItem(-5L, "Leave", "Leave", "00:00", "00:00", "#9ece6a", true, true)
         )
     }
 
@@ -68,15 +70,12 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
         val customs = customTemplates
             .filter { it.name.trim().lowercase() !in fixedNamesLower }
             .distinctBy { it.name.trim().lowercase() }
-            .map {
-                SuperShiftItem(it.id, it.name, "${it.startTime} - ${it.endTime}", it.startTime, it.endTime, it.colorHex, it.isOff, false)
-            }
+            .map { SuperShiftItem(it.id, it.name, it.name, it.startTime, it.endTime, it.colorHex, it.isOff, false) }
         fixedShifts + customs
     }
-    var selectedDate by remember { mutableStateOf(DomainLogic.todayIso()) }
-    var multiSelectMode by remember { mutableStateOf(false) }
-    val selectedDatesSet = remember { mutableStateListOf<String>() }
 
+    var selectedDate by remember { mutableStateOf(DomainLogic.todayIso()) }
+    var activeBrushName by remember { mutableStateOf<String?>("Morning Shift") }
     var showTemplateDialog by remember { mutableStateOf(false) }
     var editingTemplate by remember { mutableStateOf<ShiftTemplateEntity?>(null) }
 
@@ -90,12 +89,9 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
     val totalMonthHours = remember(shiftsInMonth, allShiftsList) {
         shiftsInMonth.sumOf { s ->
             val matched = allShiftsList.firstOrNull { s.shiftType.contains(it.name, true) }
-            if (matched != null && !matched.isOff) {
-                maxOf(0, DomainLogic.minutesDiff(matched.startTime, matched.endTime)) / 60.0
-            } else 0.0
+            if (matched != null && !matched.isOff) maxOf(0, DomainLogic.minutesDiff(matched.startTime, matched.endTime)) / 60.0 else 0.0
         }
     }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -111,28 +107,18 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
             }) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppSurfaceDark).padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatBox("أيام العمل", "$workDaysCount", Modifier.weight(1f))
                     StatBox("الراحة/الإجازة", "$offDaysCount", Modifier.weight(1f))
                     StatBox("الساعات", "%.1f س".format(totalMonthHours), Modifier.weight(1f))
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    MiniActionButton(
-                        if (multiSelectMode) "✓ تحديد متعدد (${selectedDatesSet.size})" else "تحديد أيام متعددة",
-                        highlight = multiSelectMode,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        multiSelectMode = !multiSelectMode
-                        if (!multiSelectMode) selectedDatesSet.clear()
-                    }
-                    MiniActionButton("+ شيفت جديد") { editingTemplate = null; showTemplateDialog = true }
-                    ExportActionBtn("Excel", BtnExcelColor, Modifier.width(74.dp)) {
+                    ExportActionBtn("Excel", BtnExcelColor, Modifier.width(64.dp)) {
                         ExportManager.exportShiftsCsv(context, shiftsInMonth, "shifts-$yearMonthStr.xls")
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+
                 val weekDays = listOf("سبت", "أحد", "إثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة")
                 Row(modifier = Modifier.fillMaxWidth()) {
                     weekDays.forEach { wd ->
@@ -155,37 +141,58 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                                 if (dayNum in 1..daysInMonth) {
                                     val iso = currentMonth.atDay(dayNum).toString()
                                     val shift = shiftsMap[iso]
-                                    val isSelected = if (multiSelectMode) selectedDatesSet.contains(iso) else selectedDate == iso
+                                    val isSelected = selectedDate == iso
                                     val isToday = iso == DomainLogic.todayIso()
                                     val badgeColor = try {
                                         if (shift != null) Color(android.graphics.Color.parseColor(shift.colorHex)) else Color.Transparent
                                     } catch (_: Exception) { TabColorShifts }
 
                                     Column(
-                                        modifier = Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSelected) TabColorShifts.copy(alpha = 0.25f) else AppSurfaceDark)
+                                        modifier = Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(8.dp))
+                                            .background(if (isSelected) TabColorShifts.copy(alpha = 0.22f) else AppSurfaceDark)
                                             .border(
                                                 width = if (isSelected || isToday) 1.5.dp else 1.dp,
                                                 color = when { isSelected -> TabColorShifts; isToday -> TabColorDaily; else -> AppBorder },
                                                 shape = RoundedCornerShape(8.dp)
                                             )
-                                            .clickable {
-                                                if (multiSelectMode) {
-                                                    if (selectedDatesSet.contains(iso)) selectedDatesSet.remove(iso) else selectedDatesSet.add(iso)
-                                                } else selectedDate = iso
-                                            }.padding(3.dp),
+                                            .combinedClickable(
+                                                onClick = {
+                                                    selectedDate = iso
+                                                    val brush = activeBrushName
+                                                    if (brush != null) {
+                                                        val brushItem = allShiftsList.firstOrNull { it.name == brush }
+                                                        if (brushItem != null) {
+                                                            scope.launch {
+                                                                val existing = shiftsMap[iso]
+                                                                val currentTypes = existing?.shiftType?.split(" / ")?.filter { it.isNotBlank() }?.toMutableList() ?: mutableListOf()
+                                                                if (currentTypes.contains(brushItem.name)) currentTypes.remove(brushItem.name)
+                                                                else currentTypes.add(brushItem.name)
+
+                                                                if (currentTypes.isEmpty()) {
+                                                                    if (existing != null && existing.notes.isBlank()) dao.deleteShiftDay(existing.date)
+                                                                    else if (existing != null) dao.upsertShiftDay(existing.copy(shiftType = "", isOff = false))
+                                                                } else {
+                                                                    dao.upsertShiftDay(ShiftDayEntity(iso, currentTypes.joinToString(" / "), brushItem.colorHex, brushItem.isOff, existing?.notes ?: ""))
+                                                                }
+                                                                NotificationScheduler.scheduleShaveReminders(context, settings, shiftsInMonth)
+                                                                MaamoriaWidget.updateAllWidgets(context)
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                onLongClick = { selectedDate = iso }
+                                            )
+                                            .padding(3.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                             Text("$dayNum", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isToday) TabColorDaily else AppText)
-                                            if (shift != null && shift.notes.isNotBlank()) {
-                                                Text("★", fontSize = 9.sp, color = Color(0xFFFFD166))
-                                            }
+                                            if (shift != null && shift.notes.isNotBlank()) Text("★", fontSize = 9.sp, color = Color(0xFFFFD166))
                                         }
                                         if (shift != null && shift.shiftType.isNotBlank()) {
                                             Box(
-                                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(badgeColor.copy(alpha = 0.85f)).padding(vertical = 1.dp),
+                                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(badgeColor.copy(alpha = 0.9f)).padding(vertical = 1.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(shift.shiftType.take(7), fontSize = 8.sp, fontWeight = FontWeight.Bold, color = AppOuterBg, maxLines = 1)
@@ -193,71 +200,70 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                                         }
                                     }
                                 } else {
-                                    Spacer(modifier = Modifier.weight(1f).height(54.dp))
+                                    Spacer(modifier = Modifier.weight(1f).height(52.dp))
                                 }
                             }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("الشيفتات (اضغط للتعيين لليوم $selectedDate):", color = AppSubtle, fontSize = 11.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val targetDates = if (multiSelectMode && selectedDatesSet.isNotEmpty()) selectedDatesSet.toList() else listOf(selectedDate)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    allShiftsList.chunked(2).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            rowItems.forEach { item ->
-                                val tColor = try { Color(android.graphics.Color.parseColor(item.colorHex)) } catch (_: Exception) { TabColorShifts }
-                                Row(
-                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                        .background(tColor.copy(alpha = 0.2f))
-                                        .border(1.dp, tColor, RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            scope.launch {
-                                                targetDates.forEach { dt ->
-                                                    val existing = shiftsMap[dt]
-                                                    val currentTypes = existing?.shiftType?.split(" / ")?.filter { it.isNotBlank() }?.toMutableList() ?: mutableListOf()
-                                                    if (currentTypes.contains(item.name)) currentTypes.remove(item.name) else currentTypes.add(item.name)
-                                                    if (currentTypes.isEmpty()) {
-                                                        if (existing != null && existing.notes.isBlank()) dao.deleteShiftDay(existing.date)
-                                                        else if (existing != null) dao.upsertShiftDay(existing.copy(shiftType = "", isOff = false))
-                                                    } else {
-                                                        dao.upsertShiftDay(ShiftDayEntity(dt, currentTypes.joinToString(" / "), item.colorHex, item.isOff, existing?.notes ?: ""))
-                                                    }
-                                                }
-                                                NotificationScheduler.scheduleShaveReminders(context, settings, shiftsInMonth)
-                                                MaamoriaWidget.updateAllWidgets(context)
-                                            }
-                                        }.padding(horizontal = 8.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.name, color = AppText, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                        Text(item.subtitle, color = AppSubtle, fontSize = 9.sp, maxLines = 1)
+                // شريط الشيفتات تحت التقويم في سطر واحد صغير بخلفية ملونة بدون ساعات
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    allShiftsList.forEach { item ->
+                        val tColor = try { Color(android.graphics.Color.parseColor(item.colorHex)) } catch (_: Exception) { TabColorShifts }
+                        val isBrushActive = activeBrushName == item.name
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isBrushActive) tColor else tColor.copy(alpha = 0.32f))
+                                .border(
+                                    width = if (isBrushActive) 2.dp else 1.dp,
+                                    color = if (isBrushActive) Color.White else tColor,
+                                    shape = RoundedCornerShape(7.dp)
+                                )
+                                .clickable { activeBrushName = if (isBrushActive) null else item.name }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = item.shortLabel,
+                                color = if (isBrushActive) AppOuterBg else AppText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                            if (!item.isFixed) {
+                                Text("✎", color = if (isBrushActive) AppOuterBg else TabColorDaily, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                                    editingTemplate = customTemplates.firstOrNull { it.id == item.id }; showTemplateDialog = true
+                                })
+                                Text("✕", color = if (isBrushActive) AppOuterBg else Color(0xFFE2A4B0), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clickable {
+                                    scope.launch {
+                                        customTemplates.firstOrNull { it.id == item.id }?.let { dao.deleteShiftTemplate(it) }
+                                        if (activeBrushName == item.name) activeBrushName = null
+                                        Toast.makeText(context, "تم حذف ${item.name}", Toast.LENGTH_SHORT).show()
                                     }
-                                    if (!item.isFixed) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("✎", color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
-                                                editingTemplate = customTemplates.firstOrNull { it.id == item.id }; showTemplateDialog = true
-                                            })
-                                            Text("✕", color = Color(0xFFE2A4B0), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clickable {
-                                                scope.launch {
-                                                    customTemplates.firstOrNull { it.id == item.id }?.let { dao.deleteShiftTemplate(it) }
-                                                    Toast.makeText(context, "تم حذف ${item.name}", Toast.LENGTH_SHORT).show()
-                                                }
-                                            })
-                                        }
-                                    }
-                                }
+                                })
                             }
-                            if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
                         }
+                    }
+
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(AppSurface2)
+                            .border(1.dp, TabColorShifts, RoundedCornerShape(7.dp))
+                            .clickable { editingTemplate = null; showTemplateDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Text("+", color = TabColorShifts, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
         }
+
         item {
             val activeShift = shiftsMap[selectedDate]
             var dayNotes by remember(selectedDate, activeShift?.notes) { mutableStateOf(activeShift?.notes ?: "") }
@@ -297,7 +303,6 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                 }
             }
         }
-
         item {
             SectionCard(title = "تطبيق دورة شيفتات تلقائية", accentColor = TabColorShifts, trailing = {
                 if (cycleSequence.isNotEmpty()) {
@@ -312,21 +317,19 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                     DarkTextField(value = cycleMonthsCount, onValueChange = { cycleMonthsCount = it }, label = "عدد الشهور", modifier = Modifier.weight(0.7f))
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Text("اضغط على الشيفتات بالترتيب لتكوين الدورة:", color = AppSubtle, fontSize = 11.sp)
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     allShiftsList.forEach { item ->
                         val tColor = try { Color(android.graphics.Color.parseColor(item.colorHex)) } catch (_: Exception) { TabColorShifts }
                         Box(
-                            modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(tColor.copy(alpha = 0.25f)).border(1.dp, tColor, RoundedCornerShape(9.dp))
-                                .clickable { cycleSequence.add(item.name) }.padding(horizontal = 10.dp, vertical = 7.dp)
-                        ) { Text("+ ${item.name}", color = AppText, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(tColor.copy(alpha = 0.32f)).border(1.dp, tColor, RoundedCornerShape(7.dp))
+                                .clickable { cycleSequence.add(item.name) }.padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) { Text(item.shortLabel, color = AppText, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(10.dp)).padding(10.dp)) {
-                    if (cycleSequence.isEmpty()) Text("لم يتم اختيار أيام الدورة بعد (اضغط على أزرار الشيفتات بالأعلى)", color = AppSubtle, fontSize = 11.sp)
-                    else Text("ترتيب الدورة (${cycleSequence.size} يوم): " + cycleSequence.mapIndexed { idx, s -> "${idx + 1}.$s" }.joinToString(" ← "), color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (cycleSequence.isEmpty()) Text("اضغط على الشيفتات بالأعلى لتكوين الدورة", color = AppSubtle, fontSize = 11.sp)
+                    else Text("الدورة (${cycleSequence.size} يوم): " + cycleSequence.mapIndexed { idx, s -> "${idx + 1}.$s" }.joinToString(" ← "), color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(

@@ -44,7 +44,7 @@ object BackupManager {
                 put("technician", r.technician); put("secondTechnician", r.secondTechnician)
                 put("driverName", r.driverName); put("vehicleNumber", r.vehicleNumber); put("guard", r.guard)
                 put("departureTime", r.departureTime); put("returnTime", r.returnTime)
-                put("shiftId", r.shiftId); put("signatureBase64", r.signatureBase64); put("visitsJson", r.visitsJson)
+                put("signatureBase64", r.signatureBase64); put("visitsJson", r.visitsJson)
             })
         }
         root.put("reports", repsArr)

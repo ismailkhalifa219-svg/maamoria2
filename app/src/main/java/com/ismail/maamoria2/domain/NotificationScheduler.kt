@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.ismail.maamoria2.MainActivity
 import com.ismail.maamoria2.data.ShiftDayEntity
+import com.ismail.maamoria2.data.ShiftTemplateEntity
 import com.ismail.maamoria2.data.UserSettings
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -140,4 +141,88 @@ object NotificationScheduler {
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
+
+    private fun resolveShiftStartTime(shiftType: String, templates: List<ShiftTemplateEntity>): LocalTime? {
+        val firstShiftName = shiftType.split("+").firstOrNull()?.trim() ?: return null
+        if (firstShiftName.equals("Off", true) || firstShiftName.equals("Leave", true)) return null
+
+        val matchedTpl = templates.find { it.name.equals(firstShiftName, true) }
+        if (matchedTpl != null && matchedTpl.startTime.contains(":")) {
+            val p = matchedTpl.startTime.split(":")
+            val h = p.getOrNull(0)?.toIntOrNull()
+            val m = p.getOrNull(1)?.toIntOrNull() ?: 0
+            if (h != null) return LocalTime.of(h.coerceIn(0, 23), m.coerceIn(0, 59))
+        }
+
+        return when {
+            firstShiftName.contains("Morning", true) || firstShiftName.contains("7-3") || firstShiftName.contains("7-11") -> LocalTime.of(7, 0)
+            firstShiftName.contains("Night", true) || firstShiftName.contains("3-11") -> LocalTime.of(15, 0)
+            else -> {
+                val regex = Regex("""(\d{1,2})(?::(\d{2}))?\s*-""")
+                val match = regex.find(firstShiftName)
+                val h = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val m = match?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                if (h != null && h in 0..23) LocalTime.of(h, m.coerceIn(0, 59)) else null
+            }
+        }
+    }
+
+    fun scheduleShiftStartReminders(
+        context: Context,
+        settings: UserSettings,
+        upcomingShifts: List<ShiftDayEntity>,
+        templates: List<ShiftTemplateEntity> = emptyList(),
+        showToastMsg: Boolean = false
+    ) {
+        ensureChannel(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+        for (i in 0..30) {
+            val cancelIntent = Intent(context, AlertReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context, 72000 + i, cancelIntent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pi != null) alarmManager.cancel(pi)
+        }
+
+        if (!settings.shiftReminderEnabled) {
+            if (showToastMsg) Toast.makeText(context, "تم إيقاف تذكير بداية الشيفت", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val today = LocalDate.now()
+        val nowMillis = System.currentTimeMillis()
+        val minsBefore = settings.shiftReminderMinutes.coerceIn(15, 240).toLong()
+        var scheduledCount = 0
+
+        for (offset in 0..30) {
+            val workDate = today.plusDays(offset.toLong())
+            val workIso = workDate.toString()
+            val shift = upcomingShifts.find { it.date == workIso }
+            if (shift != null && !shift.isOff) {
+                val startTime = resolveShiftStartTime(shift.shiftType, templates) ?: continue
+                val triggerDt = LocalDateTime.of(workDate, startTime).minusMinutes(minsBefore)
+                val triggerMillis = triggerDt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                if (triggerMillis > nowMillis + 5000) {
+                    val intent = Intent(context, AlertReceiver::class.java).apply {
+                        putExtra("id", 72000 + offset)
+                        putExtra("title", "تذكير ببداية الشيفت (${shift.shiftType})")
+                        putExtra("body", "يبدأ شيفت اليوم ($workIso) الساعة $startTime (متبقي $minsBefore دقيقة)")
+                    }
+                    val pi = PendingIntent.getBroadcast(
+                        context, 72000 + offset, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                    scheduledCount++
+                }
+            }
+        }
+
+        if (showToastMsg) {
+            val msg = if (scheduledCount > 0) "تمت جدولة $scheduledCount تنبيه لبداية الشيفت بنجاح"
+            else "تم الحفظ (لا توجد شيفتات قادمة بأوقات محددة في التقويم)"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
 }
+

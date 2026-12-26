@@ -29,6 +29,7 @@ object ExportManager {
         val visits = DomainLogic.parseVisits(report.visitsJson)
         val sb = StringBuilder()
         sb.append("*تقرير مأمورية (${report.dayName} ${report.date})*\n")
+        if (report.lineName.isNotBlank()) sb.append("• الخط: ${report.lineName}\n")
         if (report.teamLeader.isNotBlank()) sb.append("• قائد الطقم: ${report.teamLeader}\n")
         if (report.technician.isNotBlank()) sb.append("• الفني: ${report.technician}\n")
         if (report.secondTechnician.isNotBlank()) sb.append("• فني ثانٍ: ${report.secondTechnician}\n")
@@ -60,10 +61,11 @@ object ExportManager {
         val workMins = visits.sumOf { DomainLogic.minutesDiff(it.startTime, it.endTime) }
         val missionMins = DomainLogic.minutesDiff(dep, ret)
         val gapMins = DomainLogic.calcTravelGapMinutes(dep, ret, visits)
+        val linePart = if (report.lineName.isNotBlank()) " | الخط: ${report.lineName}" else ""
 
         return buildString {
             append("📋 *تسليم شيفت ومأمورية*\n")
-            append("التاريخ: ${report.date} (${report.dayName})\n")
+            append("التاريخ: ${report.date} (${report.dayName})$linePart\n")
             append("الطاقم: ${report.teamLeader} / ${report.technician} / سائق: ${report.driverName} (${report.vehicleNumber})\n")
             append("إجمالي الزيارات: ${visits.size} | مدة المأمورية: ${DomainLogic.formatDuration(missionMins)} | العمل الفعلي: ${DomainLogic.formatDuration(workMins)} | الفراغ: ${DomainLogic.formatDuration(gapMins)}\n")
             append("──────────────\n")
@@ -72,7 +74,6 @@ object ExportManager {
             }
         }.trim()
     }
-
     fun shareText(context: Context, title: String, text: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -81,6 +82,7 @@ object ExportManager {
         }
         context.startActivity(Intent.createChooser(intent, title))
     }
+
     fun exportDailyReportPdf(context: Context, report: DailyReportEntity) {
         val pdf = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
@@ -125,7 +127,8 @@ object ExportManager {
         val rightX = 560f
         val leftX = 35f
 
-        canvas.drawText("تقرير مأمورية وزيارات ماكينات", rightX, y, titlePaint)
+        val titleText = if (report.lineName.isNotBlank()) "تقرير مأمورية (${report.lineName})" else "تقرير مأمورية وزيارات ماكينات"
+        canvas.drawText(titleText, rightX, y, titlePaint)
         textPaint.textAlign = Paint.Align.LEFT
         canvas.drawText("${report.dayName} | ${report.date}", leftX, y, textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
@@ -136,12 +139,12 @@ object ExportManager {
         y += 16f
 
         val headerRows = listOf(
+            "الخط: ${report.lineName.ifBlank { "-" }}" to "التاريخ: ${report.date} (${report.dayName})",
             "قائد الطقم: ${report.teamLeader.ifBlank { "-" }}" to "الفني: ${report.technician.ifBlank { "-" }}",
             "فني ثانٍ: ${report.secondTechnician.ifBlank { "-" }}" to "حرس: ${report.guard.ifBlank { "-" }}",
             "السائق: ${report.driverName.ifBlank { "-" }}" to "رقم السيارة: ${report.vehicleNumber.ifBlank { "-" }}",
             "وقت الخروج: ${report.departureTime.ifBlank { "-" }}" to "وقت العودة: ${report.returnTime.ifBlank { "-" }}"
         )
-
         val midX = (leftX + rightX) / 2f
         headerRows.forEachIndexed { idx, pair ->
             if (idx % 2 == 0) {
@@ -220,7 +223,6 @@ object ExportManager {
                 y += rowH
             }
         }
-
         if (report.signatureBase64.isNotBlank()) {
             try {
                 val cleanB64 = report.signatureBase64.substringAfter(",")
@@ -245,18 +247,19 @@ object ExportManager {
         }
         pdf.close()
     }
+
     fun exportReportsCsv(context: Context, reports: List<DailyReportEntity>, filename: String = "reports.xls") {
         val xlsName = filename.replace(".csv", ".xls", ignoreCase = true)
-        val headers = listOf("م", "التاريخ", "اليوم", "قائد الطقم", "الفني", "السائق", "رقم السيارة", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")
+        val headers = listOf("م", "التاريخ", "اليوم", "الخط", "قائد الطقم", "الفني", "السائق", "رقم السيارة", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")
         val rows = mutableListOf<List<String>>()
         var rowNum = 1
         reports.forEach { r ->
             val visits = DomainLogic.parseVisits(r.visitsJson)
             if (visits.isEmpty()) {
-                rows.add(listOf("${rowNum++}", r.date, r.dayName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, "-", "-", "-", "-", "-", "-"))
+                rows.add(listOf("${rowNum++}", r.date, r.dayName, r.lineName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, "-", "-", "-", "-", "-", "-"))
             } else {
                 visits.forEach { v ->
-                    rows.add(listOf("${rowNum++}", r.date, r.dayName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, v.machineName, v.machineNumber, v.visitType, v.startTime, v.endTime, v.notes))
+                    rows.add(listOf("${rowNum++}", r.date, r.dayName, r.lineName, r.teamLeader, r.technician, r.driverName, r.vehicleNumber, v.machineName, v.machineNumber, v.visitType, v.startTime, v.endTime, v.notes))
                 }
             }
         }

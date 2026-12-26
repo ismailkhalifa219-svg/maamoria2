@@ -380,7 +380,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                         border = BorderStroke(1.dp, TabColorDaily)
                     ) { Text("📷 استيراد (صورة / نص)", fontSize = 11.sp, color = TabColorDaily, fontWeight = FontWeight.Bold, maxLines = 1) }
 
-                                       OutlinedButton(
+                    OutlinedButton(
                         onClick = {
                             val routeUri = DomainLogic.buildDailyRouteMapUri(visits, machineLocations)
                             if (routeUri == null) {
@@ -399,7 +399,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                         modifier = Modifier.weight(1f),
                         border = BorderStroke(1.dp, Color(0xFFD6B67C))
                     ) { Text("🗺️ خط السير اليومي", fontSize = 11.sp, color = Color(0xFFD6B67C), fontWeight = FontWeight.Bold, maxLines = 1) }
-             
+                }
                 if (timeWarnings.isNotEmpty()) WarningBanner(timeWarnings.joinToString("\n") { "- $it" })
                 maintenanceWarning?.let { WarningBanner(it) }
                 repeatAlertMsg?.let { WarningBanner(it, isDanger = true) }
@@ -633,7 +633,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
             title = { Text("القارئ الذكي (ماكينات + أعطال)", color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("يستخرج الماكينات المسجلة في القاموس ويربط كل ماكينة بالعطل المكتوب معها تلقائياً.", color = AppSubtle, fontSize = 11.sp)
+                    Text("يستخرج الماكينات والأعطال المسجلة في القاموس فقط ويتجاهل أي أرقام أو نصوص أخرى.", color = AppSubtle, fontSize = 11.sp)
                     OutlinedButton(
                         onClick = { ocrLauncher.launch("image/*") },
                         border = BorderStroke(1.dp, TabColorDaily),
@@ -774,7 +774,6 @@ fun SmartDictionaryPickerDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق", color = accent) } }
     )
 }
-
 @Composable
 fun AutocompleteTextField(
     value: String,
@@ -842,78 +841,6 @@ fun DarkTextField(
         modifier = modifier
     )
 }
-
-@Composable
-fun TimeWithNowField(value: String, onValueChange: (String) -> Unit, label: String, onNow: () -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-
-    fun openClockPicker() {
-        val cal = Calendar.getInstance()
-        val parts = value.split(":")
-        val initHour = parts.getOrNull(0)?.toIntOrNull() ?: cal.get(Calendar.HOUR_OF_DAY)
-        val initMin = parts.getOrNull(1)?.toIntOrNull() ?: cal.get(Calendar.MINUTE)
-        TimePickerDialog(
-            context,
-            { _, h, m -> onValueChange("%02d:%02d".format(h, m)) },
-            initHour,
-            initMin,
-            false
-        ).show()
-    }
-
-    Box(modifier = modifier) {
-        DarkTextField(
-            value = value,
-            onValueChange = {},
-            label = label,
-            readOnly = true,
-            trailingIcon = {
-                TextButton(onClick = onNow, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(38.dp)) {
-                    Text("الآن", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .padding(end = 44.dp)
-                .clickable { openClockPicker() }
-        )
-    }
-}
-
-@Composable
-fun StatBox(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.clip(RoundedCornerShape(8.dp)).background(AppSurface2).border(1.dp, AppBorder, RoundedCornerShape(8.dp)).padding(vertical = 6.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, fontSize = 10.sp, color = AppSubtle)
-        Text(value, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TabColorDaily)
-    }
-}
-
-@Composable
-fun ExportActionBtn(label: String, bgColor: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = bgColor, contentColor = Color(0xFF15161E)), shape = RoundedCornerShape(11.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp), modifier = modifier.height(38.dp)) {
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-    }
-}
-
-@Composable
-fun MiniActionButton(label: String, highlight: Boolean = false, isDanger: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val bg = when { isDanger -> Color(0x2E9C5664); highlight -> MaterialTheme.colorScheme.primary; else -> AppSurfaceDark }
-    val fg = when { isDanger -> Color(0xFFE2A4B0); highlight -> AppOuterBg; else -> AppText }
-    Box(modifier = modifier.clip(RoundedCornerShape(9.dp)).background(bg).border(1.dp, if (isDanger) TabColorPenalties else AppBorder, RoundedCornerShape(9.dp)).clickable { onClick() }.padding(horizontal = 8.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-    }
-}
-
-@Composable
-fun WarningBanner(text: String, isDanger: Boolean = false) {
-    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(8.dp)).background(if (isDanger) Color(0x299C5664) else Color(0x249A7B47)).border(1.dp, if (isDanger) TabColorPenalties else WarnColor, RoundedCornerShape(8.dp)).padding(8.dp)) {
-        Text(text, color = if (isDanger) Color(0xFFE2A4B0) else Color(0xFFD6B67C), fontSize = 11.sp)
-    }
-}
-
 @Composable
 fun EngineersSection(db: AppDatabase) {
     val scope = rememberCoroutineScope(); val dao = db.appDao(); val list by dao.getAllEngineerVisits().collectAsState(initial = emptyList())
@@ -958,7 +885,6 @@ fun EngineersSection(db: AppDatabase) {
         }
     }
 }
-
 @Composable
 fun LeavesSection(db: AppDatabase, settings: UserSettings) {
     val scope = rememberCoroutineScope(); val dao = db.appDao(); val list by dao.getAllLeaves().collectAsState(initial = emptyList())
@@ -1021,7 +947,6 @@ fun LeavesSection(db: AppDatabase, settings: UserSettings) {
         }
     }
 }
-
 @Composable
 fun IncidentsSection(db: AppDatabase) {
     val scope = rememberCoroutineScope(); val dao = db.appDao(); val list by dao.getAllIncidents().collectAsState(initial = emptyList())
@@ -1069,4 +994,3 @@ fun IncidentsSection(db: AppDatabase) {
         }
     }
 }
-

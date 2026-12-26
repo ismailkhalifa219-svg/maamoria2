@@ -60,6 +60,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
     implementation("androidx.activity:activity-compose:1.9.2")
 
+        // ML Kit Text Recognition (Offline OCR for Machine Codes & Numbers)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    
     // Compose UI & Material 3
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")

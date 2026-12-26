@@ -204,7 +204,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     var repeatAlertMsg by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
-    val ocrLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+       val ocrLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             ocrBusy = true
             try {
@@ -212,9 +212,24 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                 val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 recognizer.process(image)
                     .addOnSuccessListener { result ->
-                        smartImportRawText = result.text
+                        val allLines = result.textBlocks.flatMap { it.lines }
+                        val sorted = allLines.sortedWith(compareBy({ it.boundingBox?.centerY() ?: 0 }, { it.boundingBox?.left ?: 0 }))
+                        val rows = mutableListOf<MutableList<com.google.mlkit.vision.text.Text.Line>>()
+                        sorted.forEach { line ->
+                            val cy = line.boundingBox?.centerY() ?: 0
+                            val h = (line.boundingBox?.height() ?: 24).coerceAtLeast(16)
+                            val targetRow = rows.lastOrNull { row ->
+                                val rowY = row.first().boundingBox?.centerY() ?: 0
+                                kotlin.math.abs(cy - rowY) <= (h * 0.75).toInt()
+                            }
+                            if (targetRow != null) targetRow.add(line) else rows.add(mutableListOf(line))
+                        }
+                        val reconstructedText = rows.joinToString("\n") { row ->
+                            row.sortedBy { it.boundingBox?.left ?: 0 }.joinToString(" ") { it.text }
+                        }
+                        smartImportRawText = reconstructedText.ifBlank { result.text }
                         ocrBusy = false
-                        if (result.text.isBlank()) Toast.makeText(context, "لم يتم العثور على نصوص واضحة في الصورة", Toast.LENGTH_SHORT).show()
+                        if (smartImportRawText.isBlank()) Toast.makeText(context, "لم يتم العثور على نصوص واضحة في الصورة", Toast.LENGTH_SHORT).show()
                     }
                     .addOnFailureListener {
                         ocrBusy = false

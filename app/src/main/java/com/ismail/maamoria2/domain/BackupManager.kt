@@ -48,7 +48,6 @@ object BackupManager {
             })
         }
         root.put("reports", repsArr)
-
         val shiftsArr = JSONArray()
         for (yr in 2023..2030) {
             for (mo in 1..12) {
@@ -104,7 +103,20 @@ object BackupManager {
                 put("machineNumber", e.machineNumber); put("timeFrom", e.timeFrom); put("timeTo", e.timeTo); put("notes", e.notes)
             })
         }
-        root.put("engineers", engArr)    suspend fun importFullBackupJson(context: Context, uri: Uri, db: AppDatabase, settingsStore: SettingsStore, currentSettings: UserSettings) {
+        root.put("engineers", engArr)
+
+        val incArr = JSONArray()
+        dao.getAllIncidents().first().forEach { inc ->
+            incArr.put(JSONObject().apply {
+                put("date", inc.date); put("time", inc.time); put("kind", inc.kind); put("severity", inc.severity)
+                put("placeOrMachine", inc.placeOrMachine); put("description", inc.description); put("actionTaken", inc.actionTaken)
+            })
+        }
+        root.put("incidents", incArr)
+
+        saveAndShareJson(context, "Maamoria_FullBackup_${DomainLogic.todayIso()}.json", root.toString(2))
+    }
+    suspend fun importFullBackupJson(context: Context, uri: Uri, db: AppDatabase, settingsStore: SettingsStore, currentSettings: UserSettings) {
         val resultMsg = withContext(Dispatchers.IO) {
             try {
                 val inputStream = context.contentResolver.openInputStream(uri)
@@ -152,7 +164,6 @@ object BackupManager {
                     r.endObject()
                     return map
                 }
-
                 fun parseMachinesNode(r: JsonReader) {
                     if (r.peek() == JsonToken.BEGIN_OBJECT) {
                         r.beginObject()
@@ -280,7 +291,6 @@ object BackupManager {
                     }
                     r.endArray()
                 }
-
                 val shiftIdMap = mutableMapOf(
                     "sh_1" to "Morning Shift", "morning" to "Morning Shift",
                     "sh_2" to "Day Shift", "day" to "Day Shift",
@@ -307,6 +317,7 @@ object BackupManager {
                         else -> clean
                     }
                 }
+
                 fun parseShiftsNode(r: JsonReader) {
                     if (r.peek() == JsonToken.BEGIN_OBJECT) {
                         r.beginObject()
@@ -521,7 +532,6 @@ object BackupManager {
         }
         Toast.makeText(context, resultMsg, Toast.LENGTH_LONG).show()
     }
-
     fun exportDictsJson(context: Context, settings: UserSettings) {
         val obj = JSONObject().apply {
             put("machines", try { JSONObject(settings.machinesDictJson) } catch (_: Exception) { JSONObject() })
@@ -573,16 +583,3 @@ object BackupManager {
         }
     }
 }
-
-
-        val incArr = JSONArray()
-        dao.getAllIncidents().first().forEach { inc ->
-            incArr.put(JSONObject().apply {
-                put("date", inc.date); put("time", inc.time); put("kind", inc.kind); put("severity", inc.severity)
-                put("placeOrMachine", inc.placeOrMachine); put("description", inc.description); put("actionTaken", inc.actionTaken)
-            })
-        }
-        root.put("incidents", incArr)
-
-        saveAndShareJson(context, "Maamoria_FullBackup_${DomainLogic.todayIso()}.json", root.toString(2))
-    }

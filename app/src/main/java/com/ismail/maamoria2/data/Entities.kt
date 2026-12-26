@@ -28,7 +28,8 @@ data class DailyReportEntity(
     val returnTime: String,
     val linkedShiftId: String = "",
     val signatureBase64: String = "",
-    val visitsJson: String
+    val visitsJson: String,
+    val lineName: String = ""
 )
 
 @Entity(tableName = "shift_days")
@@ -50,7 +51,6 @@ data class ShiftTemplateEntity(
     val colorHex: String,
     val isOff: Boolean
 )
-
 @Entity(tableName = "documents")
 data class DocumentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

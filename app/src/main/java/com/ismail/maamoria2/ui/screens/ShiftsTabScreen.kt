@@ -30,7 +30,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
-fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings) {
+fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = db.appDao()

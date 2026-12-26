@@ -20,6 +20,9 @@ interface AppDao {
     @Query("SELECT * FROM shift_days WHERE date LIKE :ymPrefix || '%'")
     fun getShiftsForMonth(ymPrefix: String): Flow<List<ShiftDayEntity>>
 
+    @Query("SELECT * FROM shift_days WHERE date >= :fromDate ORDER BY date ASC LIMIT 14")
+    suspend fun getUpcomingShifts(fromDate: String): List<ShiftDayEntity>
+
     @Upsert
     suspend fun upsertShiftDay(shift: ShiftDayEntity)
 
@@ -83,3 +86,4 @@ interface AppDao {
     @Delete
     suspend fun deleteIncident(incident: IncidentEntity)
 }
+

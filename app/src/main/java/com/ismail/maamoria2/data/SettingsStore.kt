@@ -20,6 +20,9 @@ data class UserSettings(
     val pinCode: String = "",
     val alertSoundEnabled: Boolean = true,
     val alertTone: String = "chime",
+    val customRingtoneUri: String = "",
+    val uiSoundsEnabled: Boolean = true,
+    val respectSilentMode: Boolean = true,
     val repeatMachineAlert: Boolean = true,
     val repeatThreshold: Int = 2,
     val shaveEnabled: Boolean = false,
@@ -45,6 +48,9 @@ class SettingsStore(private val context: Context) {
         val PIN_CODE = stringPreferencesKey("pinCode")
         val ALERT_SOUND = booleanPreferencesKey("alertSoundEnabled")
         val ALERT_TONE = stringPreferencesKey("alertTone")
+        val CUSTOM_RINGTONE_URI = stringPreferencesKey("customRingtoneUri")
+        val UI_SOUNDS_ENABLED = booleanPreferencesKey("uiSoundsEnabled")
+        val RESPECT_SILENT_MODE = booleanPreferencesKey("respectSilentMode")
         val REPEAT_ALERT = booleanPreferencesKey("repeatMachineAlert")
         val REPEAT_THRESHOLD = intPreferencesKey("repeatThreshold")
         val SHAVE_ENABLED = booleanPreferencesKey("shaveEnabled")
@@ -56,7 +62,6 @@ class SettingsStore(private val context: Context) {
         val FAULTS_DICT = stringPreferencesKey("faultsDictJson")
         val MACHINE_LOCATIONS = stringPreferencesKey("machineLocationsJson")
     }
-
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
         UserSettings(
             ownerName = prefs[OWNER_NAME] ?: "",
@@ -70,6 +75,9 @@ class SettingsStore(private val context: Context) {
             pinCode = prefs[PIN_CODE] ?: "",
             alertSoundEnabled = prefs[ALERT_SOUND] ?: true,
             alertTone = prefs[ALERT_TONE] ?: "chime",
+            customRingtoneUri = prefs[CUSTOM_RINGTONE_URI] ?: "",
+            uiSoundsEnabled = prefs[UI_SOUNDS_ENABLED] ?: true,
+            respectSilentMode = prefs[RESPECT_SILENT_MODE] ?: true,
             repeatMachineAlert = prefs[REPEAT_ALERT] ?: true,
             repeatThreshold = prefs[REPEAT_THRESHOLD] ?: 2,
             shaveEnabled = prefs[SHAVE_ENABLED] ?: false,
@@ -96,6 +104,9 @@ class SettingsStore(private val context: Context) {
             prefs[PIN_CODE] = updated.pinCode
             prefs[ALERT_SOUND] = updated.alertSoundEnabled
             prefs[ALERT_TONE] = updated.alertTone
+            prefs[CUSTOM_RINGTONE_URI] = updated.customRingtoneUri
+            prefs[UI_SOUNDS_ENABLED] = updated.uiSoundsEnabled
+            prefs[RESPECT_SILENT_MODE] = updated.respectSilentMode
             prefs[REPEAT_ALERT] = updated.repeatMachineAlert
             prefs[REPEAT_THRESHOLD] = updated.repeatThreshold
             prefs[SHAVE_ENABLED] = updated.shaveEnabled

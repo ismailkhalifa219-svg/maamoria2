@@ -26,7 +26,7 @@ object BackupManager {
     suspend fun exportFullBackupJson(context: Context, db: AppDatabase, settings: UserSettings) {
         val dao = db.appDao()
         val root = JSONObject()
-        root.put("version", 2)
+        root.put("version", 3)
         root.put("createdAt", DomainLogic.todayIso())
 
         root.put("settings", JSONObject().apply {
@@ -34,6 +34,7 @@ object BackupManager {
             put("empDept", settings.empDept); put("empBranch", settings.empBranch)
             put("annualQuota", settings.annualQuota); put("casualQuota", settings.casualQuota)
             put("machinesDictJson", settings.machinesDictJson); put("faultsDictJson", settings.faultsDictJson)
+            put("machineLocationsJson", settings.machineLocationsJson)
         })
 
         val repsArr = JSONArray()
@@ -43,10 +44,40 @@ object BackupManager {
                 put("technician", r.technician); put("secondTechnician", r.secondTechnician)
                 put("driverName", r.driverName); put("vehicleNumber", r.vehicleNumber); put("guard", r.guard)
                 put("departureTime", r.departureTime); put("returnTime", r.returnTime)
-                put("signatureBase64", r.signatureBase64); put("visitsJson", r.visitsJson)
+                put("shiftId", r.shiftId); put("signatureBase64", r.signatureBase64); put("visitsJson", r.visitsJson)
             })
         }
         root.put("reports", repsArr)
+
+        val shiftsArr = JSONArray()
+        for (yr in 2023..2030) {
+            for (mo in 1..12) {
+                val ym = "%04d-%02d".format(yr, mo)
+                dao.getShiftsForMonth(ym).first().forEach { s ->
+                    shiftsArr.put(JSONObject().apply {
+                        put("date", s.date)
+                        put("shiftType", s.shiftType)
+                        put("colorHex", s.colorHex)
+                        put("isOff", s.isOff)
+                        put("notes", s.notes)
+                    })
+                }
+            }
+        }
+        root.put("shifts", shiftsArr)
+
+        val tplArr = JSONArray()
+        dao.getAllShiftTemplates().first().forEach { t ->
+            tplArr.put(JSONObject().apply {
+                put("name", t.name)
+                put("startTime", t.startTime)
+                put("endTime", t.endTime)
+                put("breakMinutes", t.breakMinutes)
+                put("colorHex", t.colorHex)
+                put("isOff", t.isOff)
+            })
+        }
+        root.put("shiftTemplates", tplArr)
 
         val leavesArr = JSONArray()
         dao.getAllLeaves().first().forEach { l ->
@@ -66,9 +97,26 @@ object BackupManager {
         }
         root.put("penalties", penArr)
 
+        val engArr = JSONArray()
+        dao.getAllEngineerVisits().first().forEach { e ->
+            engArr.put(JSONObject().apply {
+                put("date", e.date); put("engineerName", e.engineerName); put("roleOrCompany", e.roleOrCompany)
+                put("machineNumber", e.machineNumber); put("timeFrom", e.timeFrom); put("timeTo", e.timeTo); put("notes", e.notes)
+            })
+        }
+        root.put("engineers", engArr)
+
+        val incArr = JSONArray()
+        dao.getAllIncidents().first().forEach { inc ->
+            incArr.put(JSONObject().apply {
+                put("date", inc.date); put("time", inc.time); put("kind", inc.kind); put("severity", inc.severity)
+                put("placeOrMachine", inc.placeOrMachine); put("description", inc.description); put("actionTaken", inc.actionTaken)
+            })
+        }
+        root.put("incidents", incArr)
+
         saveAndShareJson(context, "Maamoria_FullBackup_${DomainLogic.todayIso()}.json", root.toString(2))
     }
-
     suspend fun importFullBackupJson(context: Context, uri: Uri, db: AppDatabase, settingsStore: SettingsStore, currentSettings: UserSettings) {
         val resultMsg = withContext(Dispatchers.IO) {
             try {
@@ -86,6 +134,7 @@ object BackupManager {
 
                 var updatedSettings = currentSettings
                 val mergedMachines = try { JSONObject(currentSettings.machinesDictJson) } catch (_: Exception) { JSONObject() }
+                val mergedLocations = try { JSONObject(currentSettings.machineLocationsJson) } catch (_: Exception) { JSONObject() }
                 val mergedFaultsSet = mutableSetOf<String>().apply {
                     try {
                         val arr = JSONArray(currentSettings.faultsDictJson)
@@ -111,6 +160,7 @@ object BackupManager {
                     r.endObject()
                     return map
                 }
+
                 fun parseMachinesNode(r: JsonReader) {
                     if (r.peek() == JsonToken.BEGIN_OBJECT) {
                         r.beginObject()
@@ -171,7 +221,6 @@ object BackupManager {
                         } catch (_: Exception) { }
                     } else r.skipValue()
                 }
-
                 suspend fun parseReportsArray(r: JsonReader) {
                     r.beginArray()
                     while (r.hasNext()) {
@@ -241,12 +290,20 @@ object BackupManager {
                     }
                     r.endArray()
                 }
+
                 val shiftIdMap = mutableMapOf(
                     "sh_1" to "Morning Shift", "morning" to "Morning Shift",
                     "sh_2" to "Day Shift", "day" to "Day Shift",
                     "sh_3" to "Night", "night" to "Night",
                     "sh_4" to "Off", "off" to "Off",
                     "sh_5" to "Leave", "leave" to "Leave"
+                )
+                val shiftColorMap = mutableMapOf(
+                    "Morning Shift" to "#e0af68",
+                    "Day Shift" to "#7aa2f7",
+                    "Night" to "#bb9af7",
+                    "Off" to "#565f89",
+                    "Leave" to "#9ece6a"
                 )
 
                 fun normalizeShiftLabel(raw: String): String {
@@ -260,13 +317,13 @@ object BackupManager {
                         else -> clean
                     }
                 }
-
                 suspend fun parseShiftsNode(r: JsonReader) {
                     if (r.peek() == JsonToken.BEGIN_OBJECT) {
                         r.beginObject()
                         while (r.hasNext()) {
                             val dt = r.nextName()
                             val namesList = mutableListOf<String>()
+                            var customColor = ""
                             if (r.peek() == JsonToken.BEGIN_OBJECT) {
                                 r.beginObject()
                                 while (r.hasNext()) {
@@ -285,6 +342,7 @@ object BackupManager {
                                             val v = readVal(r)
                                             if (v.isNotBlank()) namesList.add(normalizeShiftLabel(v))
                                         }
+                                        "colorHex", "color" -> customColor = readVal(r)
                                         else -> r.skipValue()
                                     }
                                 }
@@ -301,9 +359,11 @@ object BackupManager {
                                 if (v.isNotBlank()) namesList.add(normalizeShiftLabel(v))
                             }
                             if (dt.isNotBlank() && namesList.isNotEmpty()) {
-                                val joined = namesList.distinct().joinToString(" / ")
-                                val isOffDay = namesList.any { it.equals("Off", true) || it.equals("Leave", true) }
-                                dao.upsertShiftDay(ShiftDayEntity(dt, joined, "#72639C", isOffDay))
+                                val distinctNames = namesList.distinct()
+                                val joined = distinctNames.joinToString(" / ")
+                                val isOffDay = distinctNames.any { it.equals("Off", true) || it.equals("Leave", true) }
+                                val col = customColor.ifBlank { shiftColorMap[distinctNames.first()] ?: "#72639C" }
+                                dao.upsertShiftDay(ShiftDayEntity(dt, joined, col, isOffDay))
                                 shiftsCount++
                             }
                         }
@@ -313,6 +373,7 @@ object BackupManager {
                         while (r.hasNext()) {
                             if (r.peek() == JsonToken.BEGIN_OBJECT) {
                                 var dt = ""
+                                var customColor = ""
                                 val namesList = mutableListOf<String>()
                                 r.beginObject()
                                 while (r.hasNext()) {
@@ -332,14 +393,17 @@ object BackupManager {
                                             val v = readVal(r)
                                             if (v.isNotBlank()) namesList.add(normalizeShiftLabel(v))
                                         }
+                                        "colorHex", "color" -> customColor = readVal(r)
                                         else -> r.skipValue()
                                     }
                                 }
                                 r.endObject()
                                 if (dt.isNotBlank() && namesList.isNotEmpty()) {
-                                    val joined = namesList.distinct().joinToString(" / ")
-                                    val isOffDay = namesList.any { it.equals("Off", true) || it.equals("Leave", true) }
-                                    dao.upsertShiftDay(ShiftDayEntity(dt, joined, "#72639C", isOffDay))
+                                    val distinctNames = namesList.distinct()
+                                    val joined = distinctNames.joinToString(" / ")
+                                    val isOffDay = distinctNames.any { it.equals("Off", true) || it.equals("Leave", true) }
+                                    val col = customColor.ifBlank { shiftColorMap[distinctNames.first()] ?: "#72639C" }
+                                    dao.upsertShiftDay(ShiftDayEntity(dt, joined, col, isOffDay))
                                     shiftsCount++
                                 }
                             } else r.skipValue()
@@ -363,7 +427,13 @@ object BackupManager {
                                         val tm = readMap(r)
                                         val tid = tm["id"] ?: ""
                                         val tname = tm["name"] ?: ""
+                                        val tcol = tm["colorHex"] ?: tm["color"] ?: "#72639C"
+                                        val toff = (tm["isOff"] ?: "false").toBoolean()
                                         if (tid.isNotBlank() && tname.isNotBlank()) shiftIdMap[tid.lowercase()] = tname
+                                        if (tname.isNotBlank()) {
+                                            shiftColorMap[tname] = tcol
+                                            dao.upsertShiftTemplate(ShiftTemplateEntity(0L, tname, tm["startTime"] ?: "07:00", tm["endTime"] ?: "15:00", (tm["breakMinutes"] ?: "0").toIntOrNull() ?: 0, tcol, toff))
+                                        }
                                     } else r.skipValue()
                                 }
                                 r.endArray()
@@ -418,6 +488,12 @@ object BackupManager {
                                     when (r.nextName()) {
                                         "machinesDictJson", "machines" -> parseMachinesNode(r)
                                         "faultsDictJson", "faults" -> parseFaultsNode(r)
+                                        "machineLocationsJson" -> {
+                                            try {
+                                                val locObj = JSONObject(readVal(r))
+                                                locObj.keys().forEach { k -> mergedLocations.put(k, locObj.optString(k)) }
+                                            } catch (_: Exception) { }
+                                        }
                                         "ownerName" -> updatedSettings = updatedSettings.copy(ownerName = readVal(r).ifBlank { updatedSettings.ownerName })
                                         "empCode" -> updatedSettings = updatedSettings.copy(empCode = readVal(r).ifBlank { updatedSettings.empCode })
                                         "empDept" -> updatedSettings = updatedSettings.copy(empDept = readVal(r).ifBlank { updatedSettings.empDept })
@@ -440,7 +516,8 @@ object BackupManager {
                 val finalFaultsArr = JSONArray().apply { mergedFaultsSet.forEach { put(it) } }
                 updatedSettings = updatedSettings.copy(
                     machinesDictJson = mergedMachines.toString(),
-                    faultsDictJson = finalFaultsArr.toString()
+                    faultsDictJson = finalFaultsArr.toString(),
+                    machineLocationsJson = mergedLocations.toString()
                 )
                 settingsStore.saveSettings(updatedSettings)
 

@@ -239,7 +239,7 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                 if (activeShift != null) {
                     MiniActionButton("مسح شيفت اليوم", isDanger = true) {
                         scope.launch {
-                            dao.deleteShiftDay(activeShift)
+                            dao.deleteShiftDay(activeShift.date)
                             MaamoriaWidget.updateAllWidgets(context)
                             Toast.makeText(context, "تم مسح شيفت يوم $selectedDate", Toast.LENGTH_SHORT).show()
                         }

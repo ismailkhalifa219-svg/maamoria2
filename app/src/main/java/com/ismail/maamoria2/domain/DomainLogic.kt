@@ -26,11 +26,11 @@ data class SmartImportResult(
 object DomainLogic {
 
     val DEFAULT_SHIFTS = listOf(
-        ShiftTemplateEntity(1, "Morning Shift", "07:00", "15:00", 0, "#e0af68", false),
-        ShiftTemplateEntity(2, "Day Shift", "07:00", "23:00", 0, "#f7768e", false),
-        ShiftTemplateEntity(3, "Night", "15:00", "23:00", 0, "#bb9af7", false),
-        ShiftTemplateEntity(4, "Off", "", "", 0, "#38a5f0", true),
-        ShiftTemplateEntity(5, "Leave", "", "", 0, "#9ece6a", true)
+        ShiftTemplateEntity(1, "Morning Shift", "07:00", "15:00", 0, "#C99E57", false),
+        ShiftTemplateEntity(2, "Day Shift", "07:00", "23:00", 0, "#5E86C7", false),
+        ShiftTemplateEntity(3, "Night", "15:00", "23:00", 0, "#987DC9", false),
+        ShiftTemplateEntity(4, "Off", "", "", 0, "#5A6577", true),
+        ShiftTemplateEntity(5, "Leave", "", "", 0, "#6E9E63", true)
     )
 
     fun normalizeCode(input: String): String {
@@ -343,9 +343,8 @@ object DomainLogic {
             }
         }
         if (points.isEmpty()) return null
-        if (points.size == 1) return Uri.parse("geo:0,0?q=${Uri.encode(points.first())}")
-        val dest = Uri.encode(points.last())
-        val waypoints = points.dropLast(1).joinToString("|") { Uri.encode(it) }
+        if (points.size == 1) return Uri.parse("google.navigation:q=${Uri.encode(points.first())}")
+        val daddr = points.joinToString("+to:") { Uri.encode(it) }
         return Uri.parse("https://google.com")
     }
 

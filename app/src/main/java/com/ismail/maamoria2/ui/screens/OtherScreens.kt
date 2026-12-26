@@ -1,7 +1,11 @@
 package com.ismail.maamoria2.ui.screens
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.BitmapFactory
+import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -147,10 +151,7 @@ fun DocsTabScreen(db: AppDatabase) {
             }
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(12.dp)).padding(10.dp)) {
                 if (paths.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         paths.forEachIndexed { pageIndex, imgPath ->
                             val bmp = remember(imgPath) { BitmapFactory.decodeFile(imgPath) }
                             bmp?.let {
@@ -183,58 +184,38 @@ fun DocsTabScreen(db: AppDatabase) {
 }
 @Composable
 fun FullScreenImageViewer(images: List<String>, initialPage: Int, onDismiss: () -> Unit) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, images.lastIndex)) { images.size }
         var currentScale by remember { mutableFloatStateOf(1f) }
-
         LaunchedEffect(pagerState.currentPage) { currentScale = 1f }
 
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = currentScale <= 1.05f,
-                modifier = Modifier.fillMaxSize()
-            ) { page ->
+            HorizontalPager(state = pagerState, userScrollEnabled = currentScale <= 1.05f, modifier = Modifier.fillMaxSize()) { page ->
                 var scale by remember(page) { mutableFloatStateOf(1f) }
                 var offset by remember(page) { mutableStateOf(Offset.Zero) }
-
-                LaunchedEffect(pagerState.currentPage) {
-                    if (pagerState.currentPage != page) {
-                        scale = 1f
-                        offset = Offset.Zero
-                    }
-                }
+                LaunchedEffect(pagerState.currentPage) { if (pagerState.currentPage != page) { scale = 1f; offset = Offset.Zero } }
 
                 val bmp = remember(images[page]) { BitmapFactory.decodeFile(images[page]) }
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
+                    modifier = Modifier.fillMaxSize()
                         .pointerInput(page) {
                             detectTapGestures(onDoubleTap = {
-                                if (scale > 1f) {
-                                    scale = 1f; offset = Offset.Zero; currentScale = 1f
-                                } else {
-                                    scale = 2.5f; currentScale = 2.5f
-                                }
+                                if (scale > 1f) { scale = 1f; offset = Offset.Zero; currentScale = 1f }
+                                else { scale = 2.5f; currentScale = 2.5f }
                             })
                         }
                         .pointerInput(page, scale) {
                             if (scale > 1f) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     val newScale = (scale * zoom).coerceIn(1f, 5f)
-                                    scale = newScale
-                                    currentScale = newScale
+                                    scale = newScale; currentScale = newScale
                                     if (newScale > 1f) offset += pan else offset = Offset.Zero
                                 }
                             } else {
                                 detectTransformGestures { _, _, zoom, _ ->
                                     if (zoom > 1.02f) {
                                         val newScale = (scale * zoom).coerceIn(1f, 5f)
-                                        scale = newScale
-                                        currentScale = newScale
+                                        scale = newScale; currentScale = newScale
                                     }
                                 }
                             }
@@ -243,38 +224,17 @@ fun FullScreenImageViewer(images: List<String>, initialPage: Int, onDismiss: () 
                 ) {
                     bmp?.let {
                         Image(
-                            bitmap = it.asImageBitmap(),
-                            contentDescription = "صفحة ${page + 1}",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer(
-                                    scaleX = scale,
-                                    scaleY = scale,
-                                    translationX = offset.x,
-                                    translationY = offset.y
-                                )
+                            bitmap = it.asImageBitmap(), contentDescription = "صفحة ${page + 1}", contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
                         )
                     }
                 }
             }
-
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(Color(0x99000000))
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).background(Color(0x99000000)).statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "صفحة ${pagerState.currentPage + 1} من ${images.size}  (اسحب للتنقل • لمستين للزووم)",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("صفحة ${pagerState.currentPage + 1} من ${images.size}  (اسحب للتنقل • لمستين للزووم)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 MiniActionButton("✕ إغلاق", isDanger = true, onClick = onDismiss)
             }
         }
@@ -392,9 +352,25 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
     var casualQuota by remember(settings.casualQuota) { mutableStateOf(settings.casualQuota.toString()) }
     var pinCode by remember(settings.pinCode) { mutableStateOf(settings.pinCode) }
     var alertSound by remember(settings.alertSoundEnabled) { mutableStateOf(settings.alertSoundEnabled) }
+    var customRingtoneUri by remember(settings.customRingtoneUri) { mutableStateOf(settings.customRingtoneUri) }
+    var uiSounds by remember(settings.uiSoundsEnabled) { mutableStateOf(settings.uiSoundsEnabled) }
+    var respectSilent by remember(settings.respectSilentMode) { mutableStateOf(settings.respectSilentMode) }
     var repeatAlert by remember(settings.repeatMachineAlert) { mutableStateOf(settings.repeatMachineAlert) }
     var shaveEnabled by remember(settings.shaveEnabled) { mutableStateOf(settings.shaveEnabled) }
     var shaveTime by remember(settings.shaveTime) { mutableStateOf(settings.shaveTime) }
+
+    val ringtoneLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            }
+            customRingtoneUri = pickedUri?.toString() ?: ""
+            Toast.makeText(context, if (customRingtoneUri.isNotBlank()) "تم اختيار النغمة بنجاح" else "تم التعيين للنغمة الافتراضية", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp)) {
         Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(14.dp)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -426,22 +402,66 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                         DarkTextField(value = pinCode, onValueChange = { pinCode = it }, label = "الرقم السري (فارغ = بدون قفل)", modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { scope.launch { settingsStore.saveSettings(settings.copy(ownerName = ownerName.trim(), empCode = empCode.trim(), empDept = empDept.trim(), empBranch = empBranch.trim(), annualQuota = annualQuota.toIntOrNull() ?: 21, casualQuota = casualQuota.toIntOrNull() ?: 7, pinCode = pinCode.trim())); Toast.makeText(context, "تم حفظ الإعدادات", Toast.LENGTH_SHORT).show() } }, colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg), modifier = Modifier.weight(1f)) { Text("حفظ الإعدادات", fontWeight = FontWeight.Bold) }
-                            if (pinCode.isNotBlank()) MiniActionButton("قفل الآن", isDanger = true, onClick = onLockNow)
+                            Button(onClick = { scope.launch { settingsStore.saveSettings(settings.copy(ownerName = ownerName.trim(), empCode = empCode.trim(), empDept = empDept.trim(), empBranch = empBranch.trim(), annualQuota = annualQuota.toIntOrNull() ?: 21, casualQuota = casualQuota.toIntOrNull() ?: 7, pinCode = pinCode.trim())); Toast.makeText(context, "تم حفظ الإعدادات", Toast.LENGTH_SHORT).show() } }, colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg), modifier = Modifier.weight(1f).height(40.dp)) { Text("حفظ الإعدادات", fontWeight = FontWeight.Bold) }
+                            if (pinCode.isNotBlank()) OutlinedButton(onClick = onLockNow, border = BorderStroke(1.dp, TabColorPenalties), modifier = Modifier.height(40.dp)) { Text("قفل الآن", color = Color(0xFFE2A4B0), fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
                 "alerts" -> item {
-                    SectionCard(title = "التنبيهات والإشعارات", accentColor = TabColorSettings) {
+                    val ringtoneTitle = remember(customRingtoneUri) {
+                        if (customRingtoneUri.isBlank()) "النغمة الافتراضية للجهاز"
+                        else try { RingtoneManager.getRingtone(context, Uri.parse(customRingtoneUri))?.getTitle(context) ?: "نغمة مخصصة" } catch (_: Exception) { "نغمة مخصصة" }
+                    }
+                    SectionCard(title = "التنبيهات والإشعارات والأصوات", accentColor = TabColorSettings) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("تنبيه حلاقة الذقن مساءً", color = AppText, fontSize = 13.sp); Switch(checked = shaveEnabled, onCheckedChange = { shaveEnabled = it }) }
                         DarkTextField(value = shaveTime, onValueChange = { shaveTime = it }, label = "موعد التنبيه (HH:mm)", modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("تفعيل صوت التنبيهات", color = AppText, fontSize = 13.sp); Switch(checked = alertSound, onCheckedChange = { alertSound = it }) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("أصوات التفاعل (عند الحفظ والتوقيع)", color = AppText, fontSize = 13.sp); Switch(checked = uiSounds, onCheckedChange = { uiSounds = it }) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("احترام وضع الصامت في الموبايل", color = AppText, fontSize = 13.sp); Switch(checked = respectSilent, onCheckedChange = { respectSilent = it }) }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Text("تنبيه تكرار أعطال المكن (30 يوم)", color = AppText, fontSize = 13.sp); Switch(checked = repeatAlert, onCheckedChange = { repeatAlert = it }) }
                         Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { scope.launch { val updated = settings.copy(shaveEnabled = shaveEnabled, shaveTime = shaveTime, alertSoundEnabled = alertSound, repeatMachineAlert = repeatAlert); settingsStore.saveSettings(updated); NotificationScheduler.scheduleShaveReminders(context, updated, upcomingShifts, showToastMsg = true) } }, colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg), modifier = Modifier.weight(1f)) { Text("حفظ التنبيهات", fontWeight = FontWeight.Bold) }
-                            MiniActionButton("اختبار الإشعار") { DomainLogic.playAlertSound(settings.copy(alertSoundEnabled = true)); NotificationScheduler.showImmediateNotification(context, 79999, "اختبار إشعارات مأمورية", "إشعارات أندرويد تعمل بنجاح الآن!") }
+                        Text("النغمة المختارة: $ringtoneTitle", color = TabColorDaily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "اختر نغمة التنبيه")
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                    if (customRingtoneUri.isNotBlank()) putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(customRingtoneUri))
+                                }
+                                ringtoneLauncher.launch(intent)
+                            },
+                            border = BorderStroke(1.dp, TabColorDaily),
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) { Text("🔔 اختيار نغمة من الجهاز", color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val updated = settings.copy(shaveEnabled = shaveEnabled, shaveTime = shaveTime, alertSoundEnabled = alertSound, customRingtoneUri = customRingtoneUri, uiSoundsEnabled = uiSounds, respectSilentMode = respectSilent, repeatMachineAlert = repeatAlert)
+                                        settingsStore.saveSettings(updated)
+                                        NotificationScheduler.scheduleShaveReminders(context, updated, upcomingShifts, showToastMsg = true)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TabColorSettings, contentColor = AppOuterBg),
+                                modifier = Modifier.weight(1f).height(40.dp)
+                            ) { Text("حفظ التنبيهات", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+
+                            OutlinedButton(
+                                onClick = {
+                                    try {
+                                        val rUri = if (customRingtoneUri.isNotBlank()) Uri.parse(customRingtoneUri) else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                                        RingtoneManager.getRingtone(context, rUri)?.play()
+                                    } catch (_: Exception) { DomainLogic.playAlertSound(settings.copy(alertSoundEnabled = true)) }
+                                    NotificationScheduler.showImmediateNotification(context, 79999, "اختبار إشعارات مأمورية", "إشعارات أندرويد تعمل بنجاح الآن!")
+                                },
+                                border = BorderStroke(1.dp, TabColorSettings),
+                                modifier = Modifier.weight(1f).height(40.dp)
+                            ) { Text("اختبار التنبيه", color = TabColorSettings, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
@@ -620,7 +640,7 @@ fun SettingsTabScreen(db: AppDatabase, settings: UserSettings, settingsStore: Se
                         Spacer(modifier = Modifier.height(6.dp))
                         OutlinedButton(onClick = { backupImporter.launch("*/*") }, border = BorderStroke(1.dp, TabColorDaily), modifier = Modifier.fillMaxWidth()) { Text("استيراد / استعادة نسخة احتياطية (JSON)", color = TabColorDaily, fontWeight = FontWeight.Bold) }
                         Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(onClick = { ExportManager.exportReportsCsv(context, allReports, "Maamoria_Reports_${DomainLogic.todayIso()}.csv") }, border = BorderStroke(1.dp, BtnExcelColor), modifier = Modifier.fillMaxWidth()) { Text("تصدير التقارير (Excel / CSV)", color = BtnExcelColor, fontWeight = FontWeight.Bold) }
+                        OutlinedButton(onClick = { ExportManager.exportReportsCsv(context, allReports, "Maamoria_Reports_${DomainLogic.todayIso()}.xls") }, border = BorderStroke(1.dp, BtnExcelColor), modifier = Modifier.fillMaxWidth()) { Text("تصدير التقارير (Excel)", color = BtnExcelColor, fontWeight = FontWeight.Bold) }
                         Spacer(modifier = Modifier.height(6.dp))
                         MiniActionButton("تحديث ويدجيت الشاشة الرئيسية") { MaamoriaWidget.updateAllWidgets(context); Toast.makeText(context, "تم تحديث الويدجيت", Toast.LENGTH_SHORT).show() }
                     }

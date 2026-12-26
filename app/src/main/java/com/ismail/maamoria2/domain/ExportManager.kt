@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -74,6 +75,7 @@ object ExportManager {
             }
         }.trim()
     }
+
     fun shareText(context: Context, title: String, text: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -82,12 +84,14 @@ object ExportManager {
         }
         context.startActivity(Intent.createChooser(intent, title))
     }
-
     fun exportDailyReportPdf(context: Context, report: DailyReportEntity) {
         val pdf = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-        val page = pdf.startPage(pageInfo)
-        val canvas: Canvas = page.canvas
+        val pageWidth = 595
+        val pageHeight = 842
+        val rightX = 560f
+        val leftX = 35f
+        val midX = (leftX + rightX) / 2f
+        val bottomMargin = 795f
 
         val navyColor = Color.parseColor("#1E3A8A")
         val slateBorder = Color.parseColor("#CBD5E1")
@@ -110,6 +114,11 @@ object ExportManager {
             textSize = 10.5f
             textAlign = Paint.Align.RIGHT
         }
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            textSize = 9f
+            textAlign = Paint.Align.CENTER
+        }
         val whiteHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 10f
@@ -123,10 +132,39 @@ object ExportManager {
         }
         val fillPaint = Paint().apply { style = Paint.Style.FILL }
 
-        var y = 42f
-        val rightX = 560f
-        val leftX = 35f
+        val colWidths = listOf(24f, 118f, 52f, 120f, 44f, 44f, 123f)
+        val headers = listOf("م", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")
 
+        var pageNum = 1
+        var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+        var canvas: Canvas = page.canvas
+
+        fun drawTableHeader(startY: Float): Float {
+            fillPaint.color = navyColor
+            canvas.drawRect(leftX, startY, rightX, startY + 24f, fillPaint)
+            var curX = rightX
+            headers.forEachIndexed { i, title ->
+                val w = colWidths[i]
+                canvas.drawText(title, curX - w / 2f, startY + 16f, whiteHeaderPaint)
+                curX -= w
+            }
+            return startY + 24f
+        }
+
+        fun startNewPage(withTableHeader: Boolean): Float {
+            canvas.drawText("صفحة $pageNum", midX, 822f, footerPaint)
+            pdf.finishPage(page)
+            pageNum++
+            page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+            canvas = page.canvas
+            var nextY = 38f
+            val subTitle = if (report.lineName.isNotBlank()) "تابع تقرير مأمورية (${report.lineName}) - ${report.date}" else "تابع تقرير مأمورية - ${report.date}"
+            textPaint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(subTitle, rightX, nextY, boldPaint)
+            nextY += 10f
+            return if (withTableHeader) drawTableHeader(nextY) else nextY
+        }
+        var y = 42f
         val titleText = if (report.lineName.isNotBlank()) "تقرير مأمورية (${report.lineName})" else "تقرير مأمورية وزيارات ماكينات"
         canvas.drawText(titleText, rightX, y, titlePaint)
         textPaint.textAlign = Paint.Align.LEFT
@@ -145,7 +183,6 @@ object ExportManager {
             "السائق: ${report.driverName.ifBlank { "-" }}" to "رقم السيارة: ${report.vehicleNumber.ifBlank { "-" }}",
             "وقت الخروج: ${report.departureTime.ifBlank { "-" }}" to "وقت العودة: ${report.returnTime.ifBlank { "-" }}"
         )
-        val midX = (leftX + rightX) / 2f
         headerRows.forEachIndexed { idx, pair ->
             if (idx % 2 == 0) {
                 fillPaint.color = lightBg
@@ -162,20 +199,7 @@ object ExportManager {
         val visits = DomainLogic.parseVisits(report.visitsJson)
         canvas.drawText("تفاصيل الماكينات والأعطال (${visits.size})", rightX, y, boldPaint)
         y += 8f
-
-        val colWidths = listOf(24f, 118f, 52f, 120f, 44f, 44f, 123f)
-        val headers = listOf("م", "اسم المكنة", "رقم المكنة", "العطل / الزيارة", "بداية", "نهاية", "ملاحظات")
-
-        fillPaint.color = navyColor
-        canvas.drawRect(leftX, y, rightX, y + 24f, fillPaint)
-
-        var curX = rightX
-        headers.forEachIndexed { i, title ->
-            val w = colWidths[i]
-            canvas.drawText(title, curX - w / 2f, y + 16f, whiteHeaderPaint)
-            curX -= w
-        }
-        y += 24f
+        y = drawTableHeader(y)
 
         if (visits.isEmpty()) {
             canvas.drawRect(leftX, y, rightX, y + 26f, linePaint)
@@ -184,7 +208,11 @@ object ExportManager {
             textPaint.textAlign = Paint.Align.RIGHT
             y += 26f
         } else {
+            val rowH = 28f
             visits.forEachIndexed { idx, v ->
+                if (y + rowH > bottomMargin) {
+                    y = startNewPage(withTableHeader = true)
+                }
                 val cells = listOf(
                     "${idx + 1}",
                     v.machineName.ifBlank { "-" },
@@ -194,12 +222,11 @@ object ExportManager {
                     v.endTime.ifBlank { "-" },
                     v.notes.ifBlank { "-" }
                 )
-                val rowH = 28f
                 if (idx % 2 == 1) {
                     fillPaint.color = Color.parseColor("#F6F8FB")
                     canvas.drawRect(leftX, y, rightX, y + rowH, fillPaint)
                 }
-                curX = rightX
+                var curX = rightX
                 cells.forEachIndexed { i, cellVal ->
                     val w = colWidths[i]
                     canvas.drawRect(curX - w, y, curX, y + rowH, linePaint)
@@ -228,18 +255,42 @@ object ExportManager {
                 val cleanB64 = report.signatureBase64.substringAfter(",")
                 val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
                 val sigBmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                if (sigBmp != null && y + 85f < 820f) {
-                    y += 18f
-                    val scaled = Bitmap.createScaledBitmap(sigBmp, 130, 50, true)
-                    canvas.drawBitmap(scaled, leftX + 10f, y, null)
-                    y += 56f
-                    canvas.drawLine(leftX, y, leftX + 150f, y, linePaint)
+                if (sigBmp != null) {
+                    val sigBoxH = 88f
+                    if (y + sigBoxH + 14f > bottomMargin) {
+                        y = startNewPage(withTableHeader = false)
+                    }
+                    y += 14f
+                    val boxLeft = leftX
+                    val boxRight = leftX + 175f
+                    val boxTop = y
+                    val boxBottom = y + sigBoxH
+
+                    fillPaint.color = lightBg
+                    canvas.drawRect(boxLeft, boxTop, boxRight, boxBottom, fillPaint)
+                    canvas.drawRect(boxLeft, boxTop, boxRight, boxBottom, linePaint)
+
+                    val sigLineY = boxBottom - 20f
+                    canvas.drawLine(boxLeft + 12f, sigLineY, boxRight - 12f, sigLineY, linePaint)
+
+                    val availW = (boxRight - boxLeft) - 24f
+                    val availH = (sigLineY - boxTop) - 10f
+                    val scale = minOf(availW / sigBmp.width.toFloat(), availH / sigBmp.height.toFloat())
+                    val drawW = sigBmp.width * scale
+                    val drawH = sigBmp.height * scale
+                    val drawLeft = boxLeft + ((boxRight - boxLeft) - drawW) / 2f
+                    val drawTop = boxTop + ((sigLineY - boxTop) - drawH) / 2f
+                    val destRect = RectF(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+                    canvas.drawBitmap(sigBmp, null, destRect, Paint(Paint.FILTER_BITMAP_FLAG))
+
                     textPaint.textAlign = Paint.Align.CENTER
-                    canvas.drawText("توقيع قائد الطقم / المسؤول", leftX + 75f, y + 14f, textPaint)
+                    textPaint.textSize = 9.5f
+                    canvas.drawText("توقيع قائد الطقم / المسؤول", (boxLeft + boxRight) / 2f, boxBottom - 6f, textPaint)
                 }
             } catch (_: Exception) { }
         }
 
+        canvas.drawText("صفحة $pageNum", midX, 822f, footerPaint)
         pdf.finishPage(page)
         val fileName = "report-${report.date.ifBlank { DomainLogic.todayIso() }}.pdf"
         saveAndShareFile(context, fileName, "application/pdf") { out ->

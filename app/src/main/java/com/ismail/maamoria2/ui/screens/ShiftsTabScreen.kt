@@ -401,7 +401,7 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
         var tplStart by remember(editingTemplate) { mutableStateOf(editingTemplate?.startTime ?: "08:00") }
         var tplEnd by remember(editingTemplate) { mutableStateOf(editingTemplate?.endTime ?: "16:00") }
         var tplIsOff by remember(editingTemplate) { mutableStateOf(editingTemplate?.isOff ?: false) }
-
+        var showClearMonthDialog by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showTemplateDialog = false }, containerColor = AppSurface,
             title = { Text(if (editingTemplate == null) "إضافة شيفت جديد" else "تعديل الشيفت", color = AppText, fontWeight = FontWeight.Bold) },

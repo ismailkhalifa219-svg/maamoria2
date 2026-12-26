@@ -67,12 +67,17 @@ class MaamoriaWidget : AppWidgetProvider() {
                 val density = context.resources.displayMetrics.density
                 for (id in appWidgetIds) {
                     val opts = appWidgetManager.getAppWidgetOptions(id)
-                    val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300).coerceAtLeast(220)
-                    val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 260).coerceAtLeast(180)
+                    val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280).coerceAtLeast(160)
+                    val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 240).coerceAtLeast(110)
                     val wPx = (wDp * density).toInt()
                     val hPx = (hDp * density).toInt()
+                    val weeksCount = when {
+                        hDp < 150 -> 1
+                        hDp < 215 -> 2
+                        else -> 4
+                    }
 
-                    val bmp = renderCalendarBitmap(wPx, hPx, density, today, startOfWeek, shiftsMap)
+                    val bmp = renderCalendarBitmap(wPx, hPx, density, today, startOfWeek, weeksCount, shiftsMap)
                     val views = RemoteViews(context.packageName, R.layout.widget_maamoria)
                     views.setImageViewBitmap(R.id.ivWidgetCalendar, bmp)
                     views.setOnClickPendingIntent(R.id.widgetRoot, pendingIntent)
@@ -86,43 +91,51 @@ class MaamoriaWidget : AppWidgetProvider() {
             density: Float,
             today: LocalDate,
             startSaturday: LocalDate,
+            weeksCount: Int,
             shiftsMap: Map<String, ShiftDayEntity>
         ): Bitmap {
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
 
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(195, 18, 26, 33)
+                color = Color.argb(235, 15, 23, 30)
                 style = Paint.Style.FILL
             }
-            canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 16f * density, 16f * density, bgPaint)
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#987DC9")
+                style = Paint.Style.STROKE
+                strokeWidth = 1.5f * density
+            }
+            val rect = RectF(1f * density, 1f * density, w - 1f * density, h - 1f * density)
+            canvas.drawRoundRect(rect, 16f * density, 16f * density, bgPaint)
+            canvas.drawRoundRect(rect, 16f * density, 16f * density, borderPaint)
 
             val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#CBD5E1")
-                textSize = 11.5f * density
+                color = Color.parseColor("#94A3B8")
+                textSize = 11f * density
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             val dayNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 12.5f * density
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            val todayNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0F172A")
+                color = Color.parseColor("#E2E8F0")
                 textSize = 12f * density
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
+            val todayNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0E1318")
+                textSize = 11.5f * density
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
             val todayPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
+                color = Color.parseColor("#5EC2A6")
                 style = Paint.Style.FILL
             }
             val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
             val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 9.2f * density
+                color = Color.parseColor("#0E1318")
+                textSize = 8.5f * density
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
@@ -130,27 +143,28 @@ class MaamoriaWidget : AppWidgetProvider() {
             val padX = 8f * density
             val colW = (w - padX * 2f) / 7f
             val daysHeader = listOf("S", "M", "T", "W", "T", "F", "S")
-            val headerY = 20f * density
+            val headerY = 18f * density
             for (c in 0 until 7) {
                 val cx = padX + colW * c + colW / 2f
                 canvas.drawText(daysHeader[c], cx, headerY, headerPaint)
             }
 
-            val topArea = 34f * density
-            val bottomArea = 22f * density
-            val rowH = (h - topArea - bottomArea) / 4f
+            val topArea = 28f * density
+            val bottomArea = 10f * density
+            val rowH = ((h - topArea - bottomArea) / weeksCount.toFloat()).coerceAtLeast(36f * density)
 
-            for (r in 0 until 4) {
+            for (r in 0 until weeksCount) {
                 for (c in 0 until 7) {
                     val date = startSaturday.plusDays((r * 7 + c).toLong())
                     val cx = padX + colW * c + colW / 2f
-                    val cy = topArea + r * rowH + (18f * density)
+                    val rowTop = topArea + r * rowH
+                    val cy = rowTop + rowH * 0.36f
 
                     if (date == today) {
-                        val pillW = 14f * density
+                        val pillW = (colW * 0.34f).coerceAtMost(14f * density)
                         canvas.drawRoundRect(
-                            RectF(cx - pillW, cy - 12f * density, cx + pillW, cy + 5f * density),
-                            6f * density, 6f * density, todayPillPaint
+                            RectF(cx - pillW, cy - 11f * density, cx + pillW, cy + 4f * density),
+                            5f * density, 5f * density, todayPillPaint
                         )
                         canvas.drawText("${date.dayOfMonth}", cx, cy, todayNumPaint)
                     } else {
@@ -161,31 +175,34 @@ class MaamoriaWidget : AppWidgetProvider() {
                     if (shift != null && shift.shiftType.isNotBlank()) {
                         val rawName = shift.shiftType
                         val shortLabel = when {
-                            rawName.equals("Day Shift", true) -> "Day Shif"
-                            rawName.equals("Morning Shift", true) -> "Morning"
-                            rawName.length > 8 -> rawName.take(8)
+                            rawName.contains("Morning", true) -> "Morning"
+                            rawName.contains("Night", true) -> "Night"
+                            rawName.contains("Day", true) -> "Day"
+                            rawName.contains("Off", true) -> "Off"
+                            rawName.contains("Leave", true) -> "Leave"
+                            rawName.length > 7 -> rawName.take(7)
                             else -> rawName
                         }
                         val pillColor = when {
-                            rawName.contains("Off", true) -> Color.parseColor("#38A5F0")
-                            rawName.contains("Day", true) -> Color.parseColor("#F7768E")
-                            rawName.contains("Morning", true) -> Color.parseColor("#E0AF68")
-                            rawName.contains("Night", true) -> Color.parseColor("#BB9AF7")
-                            rawName.contains("Leave", true) -> Color.parseColor("#9ECE6A")
-                            else -> try { Color.parseColor(shift.colorHex) } catch (_: Exception) { Color.parseColor("#72639C") }
+                            rawName.contains("Morning", true) -> Color.parseColor("#C99E57")
+                            rawName.contains("Night", true) -> Color.parseColor("#987DC9")
+                            rawName.contains("Day", true) -> Color.parseColor("#5E86C7")
+                            rawName.contains("Off", true) -> Color.parseColor("#5A6577")
+                            rawName.contains("Leave", true) -> Color.parseColor("#6E9E63")
+                            else -> try { Color.parseColor(shift.colorHex) } catch (_: Exception) { Color.parseColor("#987DC9") }
                         }
                         badgeBgPaint.color = pillColor
-                        val bTop = cy + 10f * density
-                        val bBot = bTop + 16f * density
-                        val badgeRect = RectF(cx - colW * 0.44f, bTop, cx + colW * 0.44f, bBot)
-                        canvas.drawRoundRect(badgeRect, 4f * density, 4f * density, badgeBgPaint)
-                        canvas.drawText(shortLabel, cx, bTop + 11.5f * density, badgeTextPaint)
+                        val bTop = cy + 7f * density
+                        val bBot = (bTop + 15f * density).coerceAtMost(rowTop + rowH - 3f * density)
+                        if (bBot > bTop + 8f * density) {
+                            val badgeRect = RectF(cx - colW * 0.43f, bTop, cx + colW * 0.43f, bBot)
+                            canvas.drawRoundRect(badgeRect, 4f * density, 4f * density, badgeBgPaint)
+                            val textY = bTop + (bBot - bTop) * 0.74f
+                            canvas.drawText(shortLabel, cx, textY, badgeTextPaint)
+                        }
                     }
                 }
             }
-
-            headerPaint.textSize = 13f * density
-            canvas.drawText(">", w - 18f * density, h - 10f * density, headerPaint)
             return bmp
         }
     }

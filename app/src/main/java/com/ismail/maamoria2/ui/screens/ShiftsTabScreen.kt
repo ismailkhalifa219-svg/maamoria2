@@ -79,6 +79,7 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
     var activeBrushName by remember { mutableStateOf<String?>("Morning Shift") }
     var showTemplateDialog by remember { mutableStateOf(false) }
     var editingTemplate by remember { mutableStateOf<ShiftTemplateEntity?>(null) }
+    var showClearMonthDialog by remember { mutableStateOf(false) }
 
     var cycleStartDate by remember { mutableStateOf(DomainLogic.todayIso()) }
     var cycleMonthsCount by remember { mutableStateOf("2") }
@@ -100,9 +101,12 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
     ) {
         item {
             SectionCard(title = "جدول الشيفتات الشهري", accentColor = TabColorShifts, trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (shiftsInMonth.isNotEmpty()) {
+                        MiniActionButton("مسح الشهر", isDanger = true) { showClearMonthDialog = true }
+                    }
                     MiniActionButton("◀") { currentMonth = currentMonth.minusMonths(1) }
-                    Text(yearMonthStr, fontWeight = FontWeight.ExtraBold, color = AppText, fontSize = 13.sp)
+                    Text(yearMonthStr, fontWeight = FontWeight.ExtraBold, color = AppText, fontSize = 12.sp)
                     MiniActionButton("▶") { currentMonth = currentMonth.plusMonths(1) }
                 }
             }) {
@@ -395,13 +399,37 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
             }
         }
     }
+    if (showClearMonthDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearMonthDialog = false },
+            containerColor = AppSurface,
+            title = { Text("مسح شيفتات شهر $yearMonthStr", color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = { Text("هل أنت متأكد من حذف جميع الشيفتات والملاحظات المسجلة في شهر $yearMonthStr بالكامل؟", color = AppSubtle, fontSize = 12.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        shiftsInMonth.forEach { dao.deleteShiftDay(it.date) }
+                        val upcoming = dao.getUpcomingShifts(DomainLogic.todayIso())
+                        NotificationScheduler.scheduleShaveReminders(context, settings, upcoming)
+                        NotificationScheduler.scheduleShiftStartReminders(context, settings, upcoming, customTemplates)
+                        MaamoriaWidget.updateAllWidgets(context)
+                        Toast.makeText(context, "تم مسح جميع شيفتات شهر $yearMonthStr", Toast.LENGTH_SHORT).show()
+                    }
+                    showClearMonthDialog = false
+                }) { Text("نعم، امسح الكل", color = Color(0xFFE2A4B0), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearMonthDialog = false }) { Text("إلغاء", color = AppSubtle) }
+            }
+        )
+    }
 
     if (showTemplateDialog) {
         var tplName by remember(editingTemplate) { mutableStateOf(editingTemplate?.name ?: "") }
         var tplStart by remember(editingTemplate) { mutableStateOf(editingTemplate?.startTime ?: "08:00") }
         var tplEnd by remember(editingTemplate) { mutableStateOf(editingTemplate?.endTime ?: "16:00") }
         var tplIsOff by remember(editingTemplate) { mutableStateOf(editingTemplate?.isOff ?: false) }
-        var showClearMonthDialog by remember { mutableStateOf(false) }
+
         AlertDialog(
             onDismissRequest = { showTemplateDialog = false }, containerColor = AppSurface,
             title = { Text(if (editingTemplate == null) "إضافة شيفت جديد" else "تعديل الشيفت", color = AppText, fontWeight = FontWeight.Bold) },

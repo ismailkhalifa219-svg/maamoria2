@@ -5,8 +5,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,6 +27,7 @@ import com.ismail.maamoria2.domain.ExportManager
 import com.ismail.maamoria2.domain.NotificationScheduler
 import com.ismail.maamoria2.ui.theme.*
 import com.ismail.maamoria2.widget.MaamoriaWidget
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
@@ -38,7 +41,35 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
     val yearMonthStr = currentMonth.toString()
     val shiftsInMonth by dao.getShiftsForMonth(yearMonthStr).collectAsState(initial = emptyList())
-    val templates by dao.getAllShiftTemplates().collectAsState(initial = emptyList())
+    val rawTemplates by dao.getAllShiftTemplates().collectAsState(initial = emptyList())
+
+    // إزالة أي قوالب مكررة بنفس الاسم تلقائياً
+    val templates = remember(rawTemplates) {
+        rawTemplates.distinctBy { it.name.trim().lowercase() }
+    }
+
+    LaunchedEffect(rawTemplates) {
+        if (rawTemplates.size > templates.size) {
+            val keepIds = templates.map { it.id }.toSet()
+            rawTemplates.filter { it.id !in keepIds }.forEach { dao.deleteShiftTemplate(it) }
+        }
+    }
+
+    // إضافة القوالب الافتراضية مرة واحدة فقط إذا كانت قاعدة البيانات فارغة فعلاً بعد التحميل
+    var checkedDefaults by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(450)
+        if (!checkedDefaults && rawTemplates.isEmpty()) {
+            checkedDefaults = true
+            listOf(
+                ShiftTemplateEntity(0, "Morning Shift", "07:00", "15:00", 0, "#e0af68", false),
+                ShiftTemplateEntity(0, "Day Shift", "09:00", "17:00", 0, "#7aa2f7", false),
+                ShiftTemplateEntity(0, "Night", "19:00", "07:00", 0, "#bb9af7", false),
+                ShiftTemplateEntity(0, "Off", "00:00", "00:00", 0, "#565f89", true),
+                ShiftTemplateEntity(0, "Leave", "00:00", "00:00", 0, "#9ece6a", true)
+            ).forEach { dao.upsertShiftTemplate(it) }
+        }
+    }
 
     var selectedDate by remember { mutableStateOf(DomainLogic.todayIso()) }
     var multiSelectMode by remember { mutableStateOf(false) }
@@ -46,23 +77,10 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
 
     var showAddTemplateDialog by remember { mutableStateOf(false) }
     var cycleStartDate by remember { mutableStateOf(DomainLogic.todayIso()) }
-    var cyclePattern by remember { mutableStateOf("Morning Shift,Morning Shift,Day Shift,Day Shift,Night,Night,Off,Off") }
     var cycleMonthsCount by remember { mutableStateOf("2") }
+    val cycleSequence = remember { mutableStateListOf<String>() }
 
-    LaunchedEffect(Unit) {
-        if (templates.isEmpty()) {
-            val defaults = listOf(
-                ShiftTemplateEntity(0, "Morning Shift", "07:00", "15:00", 0, "#e0af68", false),
-                ShiftTemplateEntity(0, "Day Shift", "09:00", "17:00", 0, "#7aa2f7", false),
-                ShiftTemplateEntity(0, "Night", "19:00", "07:00", 0, "#bb9af7", false),
-                ShiftTemplateEntity(0, "Off", "00:00", "00:00", 0, "#565f89", true),
-                ShiftTemplateEntity(0, "Leave", "00:00", "00:00", 0, "#9ece6a", true)
-            )
-            defaults.forEach { dao.upsertShiftTemplate(it) }
-        }
-    }
-
-    val shiftsMap = remember(shiftsInMonth) { shiftsInMonth.associateBy { it.date } }
+    val shiftsMap = remember(shiftsInMonth) { shiftsInMonth.associateBy { it.date.take(10) } }
     val workDaysCount = shiftsInMonth.count { !it.isOff && it.shiftType.isNotBlank() }
     val offDaysCount = shiftsInMonth.count { it.isOff || it.shiftType.contains("Off", true) || it.shiftType.contains("Leave", true) }
     val totalMonthHours = remember(shiftsInMonth, templates) {
@@ -74,7 +92,6 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
             } else 0.0
         }
     }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -98,73 +115,83 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                 }
                 Spacer(modifier = Modifier.height(8.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    MiniActionButton(if (multiSelectMode) "✓ تحديد متعدد (${selectedDatesSet.size})" else "تحديد أيام متعددة", highlight = multiSelectMode) {
-                        multiSelectMode = !multiSelectMode
-                        if (!multiSelectMode) selectedDatesSet.clear()
+                Text("اضغط على القالب لتعيينه لليوم المحدد ($selectedDate):", color = AppSubtle, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(4.dp))
+                val targetDates = if (multiSelectMode && selectedDatesSet.isNotEmpty()) selectedDatesSet.toList() else listOf(selectedDate)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    templates.forEach { tpl ->
+                        val tColor = try { Color(android.graphics.Color.parseColor(tpl.colorHex)) } catch (_: Exception) { TabColorShifts }
+                        Row(
+                            modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                                .background(tColor.copy(alpha = 0.22f))
+                                .border(1.dp, tColor, RoundedCornerShape(20.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                tpl.name,
+                                color = AppText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    scope.launch {
+                                        targetDates.forEach { dt ->
+                                            val existing = shiftsMap[dt]
+                                            val currentTypes = existing?.shiftType?.split(" / ")?.filter { it.isNotBlank() }?.toMutableList() ?: mutableListOf()
+                                            if (currentTypes.contains(tpl.name)) currentTypes.remove(tpl.name) else currentTypes.add(tpl.name)
+                                            if (currentTypes.isEmpty()) {
+                                                existing?.let { dao.deleteShiftDay(it.date) }
+                                            } else {
+                                                dao.upsertShiftDay(ShiftDayEntity(dt, currentTypes.joinToString(" / "), tpl.colorHex, tpl.isOff, existing?.notes ?: ""))
+                                            }
+                                        }
+                                        NotificationScheduler.scheduleShaveReminders(context, settings, shiftsInMonth)
+                                        MaamoriaWidget.updateAllWidgets(context)
+                                    }
+                                }
+                            )
+                            Text(
+                                "✕",
+                                color = Color(0xFFE2A4B0),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.clickable {
+                                    scope.launch {
+                                        dao.deleteShiftTemplate(tpl)
+                                        Toast.makeText(context, "تم حذف قالب ${tpl.name}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        }
                     }
-                    MiniActionButton("+ قالب شيفت") { showAddTemplateDialog = true }
-                    ExportActionBtn("Excel", BtnExcelColor, Modifier.width(74.dp)) {
-                        ExportManager.exportShiftsCsv(context, shiftsInMonth, "shifts-$yearMonthStr.xls")
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(AppSurface2)
+                            .border(1.dp, TabColorShifts, RoundedCornerShape(20.dp))
+                            .clickable { showAddTemplateDialog = true }.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("+ قالب", color = TabColorShifts, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                val targetDates = if (multiSelectMode && selectedDatesSet.isNotEmpty()) selectedDatesSet.toList() else listOf(selectedDate)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    templates.chunked(2).forEach { rowTpls ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            rowTpls.forEach { tpl ->
-                                val tColor = try { Color(android.graphics.Color.parseColor(tpl.colorHex)) } catch (_: Exception) { TabColorShifts }
-                                Row(
-                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
-                                        .background(tColor.copy(alpha = 0.22f))
-                                        .border(1.dp, tColor, RoundedCornerShape(9.dp))
-                                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        tpl.name,
-                                        color = AppText,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f).clickable {
-                                            scope.launch {
-                                                targetDates.forEach { dt ->
-                                                    val existing = shiftsMap[dt]
-                                                    val currentTypes = existing?.shiftType?.split(" / ")?.filter { it.isNotBlank() }?.toMutableList() ?: mutableListOf()
-                                                    if (currentTypes.contains(tpl.name)) currentTypes.remove(tpl.name) else currentTypes.add(tpl.name)
-                                                    if (currentTypes.isEmpty()) {
-                                                        existing?.let { dao.deleteShiftDay(it.date) }
-                                                    } else {
-                                                        dao.upsertShiftDay(ShiftDayEntity(dt, currentTypes.joinToString(" / "), tpl.colorHex, tpl.isOff, existing?.notes ?: ""))
-                                                    }
-                                                }
-                                                NotificationScheduler.scheduleShaveReminders(context, settings, shiftsInMonth)
-                                                MaamoriaWidget.updateAllWidgets(context)
-                                            }
-                                        }
-                                    )
-                                    Text(
-                                        "✕",
-                                        color = Color(0xFFE2A4B0),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clickable {
-                                            scope.launch {
-                                                dao.deleteShiftTemplate(tpl)
-                                                Toast.makeText(context, "تم حذف قالب ${tpl.name}", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }.padding(start = 6.dp)
-                                    )
-                                }
-                            }
-                            if (rowTpls.size == 1) Spacer(modifier = Modifier.weight(1f))
-                        }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    MiniActionButton(
+                        if (multiSelectMode) "✓ تحديد متعدد (${selectedDatesSet.size})" else "تحديد أيام متعددة",
+                        highlight = multiSelectMode,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        multiSelectMode = !multiSelectMode
+                        if (!multiSelectMode) selectedDatesSet.clear()
+                    }
+                    ExportActionBtn("Excel", BtnExcelColor, Modifier.width(84.dp)) {
+                        ExportManager.exportShiftsCsv(context, shiftsInMonth, "shifts-$yearMonthStr.xls")
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-
                 val weekDays = listOf("سبت", "أحد", "إثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة")
                 Row(modifier = Modifier.fillMaxWidth()) {
                     weekDays.forEach { wd ->
@@ -262,39 +289,81 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
         }
 
         item {
-            SectionCard(title = "تطبيق دورة شيفتات تلقائية", accentColor = TabColorShifts) {
+            SectionCard(title = "تطبيق دورة شيفتات تلقائية", accentColor = TabColorShifts, trailing = {
+                if (cycleSequence.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MiniActionButton("تراجع") { if (cycleSequence.isNotEmpty()) cycleSequence.removeAt(cycleSequence.lastIndex) }
+                        MiniActionButton("مسح الكل", isDanger = true) { cycleSequence.clear() }
+                    }
+                }
+            }) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DarkTextField(value = cycleStartDate, onValueChange = { cycleStartDate = it }, label = "تاريخ البداية", modifier = Modifier.weight(1f))
                     DarkTextField(value = cycleMonthsCount, onValueChange = { cycleMonthsCount = it }, label = "عدد الشهور", modifier = Modifier.weight(0.7f))
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                DarkTextField(value = cyclePattern, onValueChange = { cyclePattern = it }, label = "الترتيب (مفصول بفاصلة)", modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("1. اضغط على الشيفتات بالترتيب لتكوين الدورة:", color = AppSubtle, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    templates.forEach { tpl ->
+                        val tColor = try { Color(android.graphics.Color.parseColor(tpl.colorHex)) } catch (_: Exception) { TabColorShifts }
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(9.dp))
+                                .background(tColor.copy(alpha = 0.25f))
+                                .border(1.dp, tColor, RoundedCornerShape(9.dp))
+                                .clickable { cycleSequence.add(tpl.name) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text("+ ${tpl.name}", color = AppText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppSurfaceDark)
+                        .border(1.dp, AppBorder, RoundedCornerShape(10.dp)).padding(10.dp)
+                ) {
+                    if (cycleSequence.isEmpty()) {
+                        Text("لم يتم اختيار أيام الدورة بعد (اضغط على الأزرار بالأعلى)", color = AppSubtle, fontSize = 11.sp)
+                    } else {
+                        Text(
+                            "ترتيب الدورة (${cycleSequence.size} يوم): " + cycleSequence.mapIndexed { idx, s -> "${idx + 1}.$s" }.joinToString(" ← "),
+                            color = TabColorDaily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
                     onClick = {
+                        if (cycleSequence.isEmpty()) {
+                            Toast.makeText(context, "اضغط على قوالب الشيفتات بالأعلى أولاً لتكوين الدورة", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         scope.launch {
-                            val parts = cyclePattern.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                            val start = try { LocalDate.parse(cycleStartDate) } catch (_: Exception) { LocalDate.now() }
+                            val start = try { LocalDate.parse(cycleStartDate.trim()) } catch (_: Exception) { LocalDate.now() }
                             val months = (cycleMonthsCount.toIntOrNull() ?: 2).coerceIn(1, 12)
                             val end = start.plusMonths(months.toLong())
-                            if (parts.isNotEmpty()) {
-                                var cur = start
-                                var i = 0
-                                while (!cur.isAfter(end)) {
-                                    val name = parts[i % parts.size]
-                                    val tpl = templates.firstOrNull { it.name.equals(name, true) }
-                                    dao.upsertShiftDay(ShiftDayEntity(cur.toString(), tpl?.name ?: name, tpl?.colorHex ?: "#7aa2f7", tpl?.isOff ?: name.equals("Off", true)))
-                                    cur = cur.plusDays(1)
-                                    i++
-                                }
-                                NotificationScheduler.scheduleShaveReminders(context, settings, shiftsInMonth)
-                                MaamoriaWidget.updateAllWidgets(context)
-                                Toast.makeText(context, "تم توزيع الدورة بنجاح", Toast.LENGTH_SHORT).show()
+                            var cur = start
+                            var i = 0
+                            while (!cur.isAfter(end)) {
+                                val name = cycleSequence[i % cycleSequence.size]
+                                val tpl = templates.firstOrNull { it.name.equals(name, true) }
+                                dao.upsertShiftDay(ShiftDayEntity(cur.toString(), tpl?.name ?: name, tpl?.colorHex ?: "#7aa2f7", tpl?.isOff ?: name.equals("Off", true)))
+                                cur = cur.plusDays(1)
+                                i++
                             }
+                            NotificationScheduler.scheduleShaveReminders(context, settings, shiftsInMonth)
+                            MaamoriaWidget.updateAllWidgets(context)
+                            Toast.makeText(context, "تم توزيع الدورة (${cycleSequence.size} أيام) بنجاح", Toast.LENGTH_SHORT).show()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = TabColorShifts, contentColor = AppOuterBg),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().height(40.dp)
                 ) { Text("تطبيق الدورة", fontWeight = FontWeight.Bold) }
             }
         }
@@ -324,9 +393,12 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (tplName.isNotBlank()) {
+                    val cleanName = tplName.trim()
+                    if (cleanName.isNotBlank()) {
                         scope.launch {
-                            dao.upsertShiftTemplate(ShiftTemplateEntity(0L, tplName.trim(), tplStart, tplEnd, 0, if (tplIsOff) "#565f89" else "#7aa2f7", tplIsOff))
+                            if (templates.none { it.name.equals(cleanName, true) }) {
+                                dao.upsertShiftTemplate(ShiftTemplateEntity(0L, cleanName, tplStart, tplEnd, 0, if (tplIsOff) "#565f89" else "#7aa2f7", tplIsOff))
+                            }
                         }
                         showAddTemplateDialog = false
                     }

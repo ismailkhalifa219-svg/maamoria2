@@ -135,7 +135,7 @@ fun ShiftsTabScreen(db: AppDatabase, settings: UserSettings, onOpenReportDate: (
                                                     val currentTypes = existing?.shiftType?.split(" / ")?.filter { it.isNotBlank() }?.toMutableList() ?: mutableListOf()
                                                     if (currentTypes.contains(tpl.name)) currentTypes.remove(tpl.name) else currentTypes.add(tpl.name)
                                                     if (currentTypes.isEmpty()) {
-                                                        existing?.let { dao.deleteShiftDay(it) }
+                                                        existing?.let { dao.deleteShiftDay(it.date) }
                                                     } else {
                                                         dao.upsertShiftDay(ShiftDayEntity(dt, currentTypes.joinToString(" / "), tpl.colorHex, tpl.isOff, existing?.notes ?: ""))
                                                     }

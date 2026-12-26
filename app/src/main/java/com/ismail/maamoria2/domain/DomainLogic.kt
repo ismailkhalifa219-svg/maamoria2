@@ -2,6 +2,7 @@ package com.ismail.maamoria2.domain
 
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
 import com.ismail.maamoria2.data.DailyReportEntity
 import com.ismail.maamoria2.data.MachineVisitItem
 import com.ismail.maamoria2.data.ShiftTemplateEntity
@@ -14,6 +15,13 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+
+data class SmartImportResult(
+    val visits: List<MachineVisitItem>,
+    val detectedLine: String = "",
+    val detectedCrew: List<String> = emptyList(),
+    val detectedVehicle: String = ""
+)
 
 object DomainLogic {
 
@@ -227,4 +235,107 @@ object DomainLogic {
         val preview = dueList.take(6).joinToString("، ") + if (dueList.size > 6) " ..." else ""
         return "صيانة دورية مستحقة (+60 يوم): $preview"
     }
+
+    fun parseLinesMap(linesDictJson: String): LinkedHashMap<String, List<String>> {
+        val map = LinkedHashMap<String, List<String>>()
+        try {
+            val obj = JSONObject(linesDictJson.ifBlank { "{}" })
+            obj.keys().forEach { lineName ->
+                val arr = obj.optJSONArray(lineName)
+                val codes = mutableListOf<String>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val c = normalizeCode(arr.optString(i))
+                        if (c.isNotBlank()) codes.add(c)
+                    }
+                }
+                map[lineName] = codes
+            }
+        } catch (_: Exception) { }
+        return map
+    }
+
+    fun findLineForMachine(code: String, linesDictJson: String): String {
+        val clean = normalizeCode(code)
+        if (clean.isBlank()) return ""
+        val lines = parseLinesMap(linesDictJson)
+        return lines.entries.firstOrNull { (_, codes) ->
+            codes.any { it.equals(clean, ignoreCase = true) }
+        }?.key ?: ""
+    }
+
+    fun parseSmartImportText(
+        rawText: String,
+        machinesDict: Map<String, String>,
+        linesDictJson: String,
+        faultsDict: List<String>,
+        knownCrew: List<String>,
+        knownVehicles: List<String>
+    ): SmartImportResult {
+        val normalizedText = normalizeCode(rawText)
+        val lines = normalizedText.lines()
+        val addedCodes = linkedSetOf<String>()
+        val extractedVisits = mutableListOf<MachineVisitItem>()
+
+        val dictLookup = machinesDict.entries.associate { (k, v) -> normalizeCode(k).lowercase() to (normalizeCode(k) to v) }
+        val tokenRegex = Regex("""[A-Za-z0-9_-]+""")
+
+        lines.forEach { line ->
+            val lineFault = faultsDict.firstOrNull { f -> f.isNotBlank() && line.contains(f, ignoreCase = true) } ?: ""
+            tokenRegex.findAll(line).forEach { m ->
+                val token = m.value.trim('#', '-', ':', '.', ',', '(', ')').lowercase()
+                val matched = dictLookup[token]
+                if (matched != null && addedCodes.add(matched.first.lowercase())) {
+                    extractedVisits.add(
+                        MachineVisitItem(
+                            id = System.nanoTime().toString() + "_" + matched.first,
+                            machineNumber = matched.first,
+                            machineName = matched.second,
+                            visitType = lineFault,
+                            startTime = "",
+                            endTime = "",
+                            notes = ""
+                        )
+                    )
+                }
+            }
+        }
+
+        val allLines = parseLinesMap(linesDictJson).keys
+        var detectedLine = allLines.firstOrNull { ln -> ln.isNotBlank() && normalizedText.contains(ln, ignoreCase = true) } ?: ""
+        if (detectedLine.isBlank() && extractedVisits.isNotEmpty()) {
+            detectedLine = findLineForMachine(extractedVisits.first().machineNumber, linesDictJson)
+        }
+
+        val detectedCrew = knownCrew.filter { name -> name.length >= 3 && normalizedText.contains(name, ignoreCase = true) }.distinct()
+        val detectedVehicle = knownVehicles.firstOrNull { v -> v.length >= 2 && normalizedText.contains(v, ignoreCase = true) } ?: ""
+
+        return SmartImportResult(extractedVisits, detectedLine, detectedCrew, detectedVehicle)
+    }
+
+    fun buildDailyRouteMapUri(visits: List<MachineVisitItem>, locationsMap: Map<String, String>): Uri? {
+        val points = visits.filter { it.machineNumber.isNotBlank() || it.machineName.isNotBlank() }.mapNotNull { v ->
+            val saved = locationsMap[normalizeCode(v.machineNumber)]?.trim().orEmpty()
+            when {
+                saved.isNotBlank() -> extractCoordOrQuery(saved)
+                v.machineName.isNotBlank() -> "${v.machineName} ${v.machineNumber}".trim()
+                v.machineNumber.isNotBlank() -> "ATM ${v.machineNumber}"
+                else -> null
+            }
+        }
+        if (points.isEmpty()) return null
+        if (points.size == 1) {
+            return Uri.parse("geo:0,0?q=${Uri.encode(points.first())}")
+        }
+        val dest = Uri.encode(points.last())
+        val waypoints = points.dropLast(1).joinToString("|") { Uri.encode(it) }
+        return Uri.parse("https://google.com")
+    }
+
+    private fun extractCoordOrQuery(rawLoc: String): String {
+        val coordRegex = Regex("""(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)""")
+        val match = coordRegex.find(rawLoc)
+        return if (match != null) "${match.groupValues[1]},${match.groupValues[2]}" else rawLoc
+    }
 }
+

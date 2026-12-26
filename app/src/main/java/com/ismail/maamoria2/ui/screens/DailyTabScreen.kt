@@ -2,15 +2,19 @@ package com.ismail.maamoria2.ui.screens
 
 import android.app.TimePickerDialog
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +36,32 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 
+private object DailyReportDraft {
+    var initialized = false
+    var reportId = 0L
+    var date = ""
+    var teamLeader = ""
+    var technician = ""
+    var secondTechnician = ""
+    var guard = ""
+    var driverName = ""
+    var vehicleNumber = ""
+    var departureTime = ""
+    var returnTime = ""
+    var signatureBase64 = ""
+    var visits: List<MachineVisitItem> = emptyList()
+    var expandedVisitId = ""
+}
+
+private fun playUiFeedbackSound(context: android.content.Context, settings: UserSettings) {
+    if (!settings.uiSoundsEnabled) return
+    try {
+        val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager
+        if (settings.respectSilentMode && am?.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+        val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75)
+        tg.startTone(ToneGenerator.TONE_PROP_ACK, 140)
+    } catch (_: Exception) { }
+}
 @Composable
 fun DailyTabScreen(db: AppDatabase, settings: UserSettings, onNavigateToDocs: () -> Unit) {
     var subSection by remember { mutableStateOf("reports") }
@@ -65,6 +95,7 @@ fun DailyTabScreen(db: AppDatabase, settings: UserSettings, onNavigateToDocs: ()
         }
     }
 }
+
 @Composable
 fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDocs: () -> Unit) {
     val context = LocalContext.current
@@ -74,6 +105,18 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     val allReports by dao.getAllReports().collectAsState(initial = emptyList())
     val allDocs by dao.getAllDocuments().collectAsState(initial = emptyList())
 
+    if (!DailyReportDraft.initialized) {
+        DailyReportDraft.initialized = true
+        DailyReportDraft.date = DomainLogic.todayIso()
+        DailyReportDraft.teamLeader = if (settings.ownerRole == "teamLeader") settings.ownerName else ""
+        DailyReportDraft.technician = if (settings.ownerRole == "technician") settings.ownerName else ""
+        DailyReportDraft.secondTechnician = if (settings.ownerRole == "secondTechnician") settings.ownerName else ""
+        DailyReportDraft.guard = if (settings.ownerRole == "guard") settings.ownerName else ""
+        DailyReportDraft.driverName = if (settings.ownerRole == "driverName") settings.ownerName else ""
+        val first = MachineVisitItem(System.nanoTime().toString(), "", "", "", "", "", "")
+        DailyReportDraft.visits = listOf(first)
+        DailyReportDraft.expandedVisitId = first.id
+    }
     val machinesDict = remember(settings.machinesDictJson) {
         val map = mutableMapOf<String, String>()
         try {
@@ -99,27 +142,54 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
         map
     }
 
-    var reportId by remember { mutableLongStateOf(0L) }
-    var date by remember { mutableStateOf(DomainLogic.todayIso()) }
-    var teamLeader by remember { mutableStateOf(if (settings.ownerRole == "teamLeader") settings.ownerName else "") }
-    var technician by remember { mutableStateOf(if (settings.ownerRole == "technician") settings.ownerName else "") }
-    var secondTechnician by remember { mutableStateOf(if (settings.ownerRole == "secondTechnician") settings.ownerName else "") }
-    var guard by remember { mutableStateOf(if (settings.ownerRole == "guard") settings.ownerName else "") }
-    var driverName by remember { mutableStateOf(if (settings.ownerRole == "driverName") settings.ownerName else "") }
-    var vehicleNumber by remember { mutableStateOf("") }
-    var departureTime by remember { mutableStateOf("") }
-    var returnTime by remember { mutableStateOf("") }
-    var signatureBase64 by remember { mutableStateOf("") }
+    val crewNamesHistory = remember(allReports, settings.ownerName) {
+        val names = linkedSetOf<String>()
+        if (settings.ownerName.isNotBlank()) names.add(settings.ownerName.trim())
+        allReports.forEach { r ->
+            listOf(r.teamLeader, r.technician, r.secondTechnician, r.driverName, r.guard)
+                .map { it.trim() }.filter { it.isNotBlank() }.forEach { names.add(it) }
+        }
+        names.toList()
+    }
+    val vehiclesHistory = remember(allReports) {
+        allReports.map { it.vehicleNumber.trim() }.filter { it.isNotBlank() }.distinct()
+    }
+
+    var reportId by remember { mutableLongStateOf(DailyReportDraft.reportId) }
+    var date by remember { mutableStateOf(DailyReportDraft.date) }
+    var teamLeader by remember { mutableStateOf(DailyReportDraft.teamLeader) }
+    var technician by remember { mutableStateOf(DailyReportDraft.technician) }
+    var secondTechnician by remember { mutableStateOf(DailyReportDraft.secondTechnician) }
+    var guard by remember { mutableStateOf(DailyReportDraft.guard) }
+    var driverName by remember { mutableStateOf(DailyReportDraft.driverName) }
+    var vehicleNumber by remember { mutableStateOf(DailyReportDraft.vehicleNumber) }
+    var departureTime by remember { mutableStateOf(DailyReportDraft.departureTime) }
+    var returnTime by remember { mutableStateOf(DailyReportDraft.returnTime) }
+    var signatureBase64 by remember { mutableStateOf(DailyReportDraft.signatureBase64) }
+    var visits by remember { mutableStateOf(DailyReportDraft.visits) }
+    var expandedVisitId by remember { mutableStateOf(DailyReportDraft.expandedVisitId) }
+
+    LaunchedEffect(reportId, date, teamLeader, technician, secondTechnician, guard, driverName, vehicleNumber, departureTime, returnTime, signatureBase64, visits, expandedVisitId) {
+        DailyReportDraft.reportId = reportId
+        DailyReportDraft.date = date
+        DailyReportDraft.teamLeader = teamLeader
+        DailyReportDraft.technician = technician
+        DailyReportDraft.secondTechnician = secondTechnician
+        DailyReportDraft.guard = guard
+        DailyReportDraft.driverName = driverName
+        DailyReportDraft.vehicleNumber = vehicleNumber
+        DailyReportDraft.departureTime = departureTime
+        DailyReportDraft.returnTime = returnTime
+        DailyReportDraft.signatureBase64 = signatureBase64
+        DailyReportDraft.visits = visits
+        DailyReportDraft.expandedVisitId = expandedVisitId
+    }
     var showExtraDetails by remember { mutableStateOf(false) }
     var showSigDialog by remember { mutableStateOf(false) }
     var showMachineDialog by remember { mutableStateOf(false) }
-
     var locDialogCode by remember { mutableStateOf<String?>(null) }
     var locDialogName by remember { mutableStateOf("") }
     var locDialogUrl by remember { mutableStateOf("") }
-
-    var visits by remember { mutableStateOf(listOf(MachineVisitItem(System.nanoTime().toString(), "", "", "", "", "", ""))) }
-    var expandedVisitId by remember { mutableStateOf(visits.firstOrNull()?.id ?: "") }
     var repeatAlertMsg by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -143,6 +213,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
             visitsJson = DomainLogic.serializeVisits(cleanVisits)
         )
     }
+
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             SectionCard(title = "التقرير اليومي", accentColor = TabColorDaily, trailing = {
@@ -168,12 +239,14 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                         departureTime = ""; returnTime = ""; signatureBase64 = ""
                         val fresh = MachineVisitItem(System.nanoTime().toString(), "", "", "", "", "", "")
                         visits = listOf(fresh); expandedVisitId = fresh.id; repeatAlertMsg = null
+                        Toast.makeText(context, "تم فتح تقرير جديد", Toast.LENGTH_SHORT).show()
                     }
                     Button(
                         onClick = {
                             scope.launch {
                                 val savedId = dao.upsertReport(buildReportEntity())
                                 if (reportId == 0L) reportId = savedId
+                                playUiFeedbackSound(context, settings)
                                 Toast.makeText(context, "تم حفظ التقرير بنجاح", Toast.LENGTH_SHORT).show()
                             }
                         },
@@ -189,13 +262,13 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DarkTextField(value = teamLeader, onValueChange = { teamLeader = it }, label = "قائد الطقم", modifier = Modifier.weight(1f))
-                    DarkTextField(value = technician, onValueChange = { technician = it }, label = "الفنى", modifier = Modifier.weight(1f))
+                    AutocompleteTextField(value = teamLeader, onValueChange = { teamLeader = it }, label = "قائد الطقم", suggestions = crewNamesHistory, modifier = Modifier.weight(1f))
+                    AutocompleteTextField(value = technician, onValueChange = { technician = it }, label = "الفنى", suggestions = crewNamesHistory, modifier = Modifier.weight(1f))
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DarkTextField(value = driverName, onValueChange = { driverName = it }, label = "السائق", modifier = Modifier.weight(1f))
-                    DarkTextField(value = vehicleNumber, onValueChange = { vehicleNumber = it }, label = "رقم السيارة", modifier = Modifier.weight(1f))
+                    AutocompleteTextField(value = driverName, onValueChange = { driverName = it }, label = "السائق", suggestions = crewNamesHistory, modifier = Modifier.weight(1f))
+                    AutocompleteTextField(value = vehicleNumber, onValueChange = { vehicleNumber = it }, label = "رقم السيارة", suggestions = vehiclesHistory, modifier = Modifier.weight(1f))
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -230,8 +303,8 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                 if (showExtraDetails) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DarkTextField(value = secondTechnician, onValueChange = { secondTechnician = it }, label = "فنى ثانى", modifier = Modifier.weight(1f))
-                        DarkTextField(value = guard, onValueChange = { guard = it }, label = "حرس", modifier = Modifier.weight(1f))
+                        AutocompleteTextField(value = secondTechnician, onValueChange = { secondTechnician = it }, label = "فنى ثانى", suggestions = crewNamesHistory, modifier = Modifier.weight(1f))
+                        AutocompleteTextField(value = guard, onValueChange = { guard = it }, label = "حرس", suggestions = crewNamesHistory, modifier = Modifier.weight(1f))
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -275,8 +348,8 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                 Text(if (isExpanded) "طي" else "فتح", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             if (isExpanded) {
-                                var showMachinesMenu by remember { mutableStateOf(false) }
-                                var showFaultsMenu by remember { mutableStateOf(false) }
+                                var showMachinesPicker by remember { mutableStateOf(false) }
+                                var showFaultsPicker by remember { mutableStateOf(false) }
 
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -293,76 +366,63 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                         },
                                         label = "رقم المكنة", modifier = Modifier.weight(0.8f)
                                     )
-                                    Box(modifier = Modifier.weight(1.2f)) {
-                                        DarkTextField(
-                                            value = item.machineName,
-                                            onValueChange = { nm -> visits = visits.toMutableList().also { it[index] = item.copy(machineName = nm) } },
-                                            label = "اسم المكنة",
-                                            trailingIcon = {
-                                                TextButton(onClick = { showMachinesMenu = true }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp)) {
-                                                    Text("▼", color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        DropdownMenu(
-                                            expanded = showMachinesMenu,
-                                            onDismissRequest = { showMachinesMenu = false },
-                                            modifier = Modifier.background(AppSurface).heightIn(max = 280.dp)
-                                        ) {
-                                            if (machinesDict.isEmpty()) {
-                                                DropdownMenuItem(text = { Text("لا توجد ماكينات في القاموس", color = AppSubtle, fontSize = 12.sp) }, onClick = { showMachinesMenu = false })
-                                            } else {
-                                                machinesDict.forEach { (code, name) ->
-                                                    DropdownMenuItem(
-                                                        text = { Text("#$code - $name", color = AppText, fontSize = 12.sp) },
-                                                        onClick = {
-                                                            visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code, machineName = name) }
-                                                            showMachinesMenu = false
-                                                            if (settings.repeatMachineAlert) {
-                                                                repeatAlertMsg = DomainLogic.checkRepeatMachine30Days(code, allReports, settings.repeatThreshold)
-                                                                if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
-                                                            }
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    DarkTextField(
+                                        value = item.machineName,
+                                        onValueChange = { nm -> visits = visits.toMutableList().also { it[index] = item.copy(machineName = nm) } },
+                                        label = "اسم المكنة",
+                                        trailingIcon = {
+                                            Box(
+                                                modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(7.dp)).background(TabColorDaily.copy(alpha = 0.18f))
+                                                    .clickable { showMachinesPicker = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) { Text("▼", color = TabColorDaily, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                        },
+                                        modifier = Modifier.weight(1.2f)
+                                    )
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    DarkTextField(
-                                        value = item.visitType,
-                                        onValueChange = { vt -> visits = visits.toMutableList().also { it[index] = item.copy(visitType = vt) } },
-                                        label = "الزيارة / العطل",
-                                        trailingIcon = {
-                                            TextButton(onClick = { showFaultsMenu = true }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(34.dp)) {
-                                                Text("▼", color = Color(0xFFD6B67C), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    DropdownMenu(
-                                        expanded = showFaultsMenu,
-                                        onDismissRequest = { showFaultsMenu = false },
-                                        modifier = Modifier.background(AppSurface).heightIn(max = 280.dp)
-                                    ) {
-                                        if (faultsDict.isEmpty()) {
-                                            DropdownMenuItem(text = { Text("لا توجد أعطال في القاموس", color = AppSubtle, fontSize = 12.sp) }, onClick = { showFaultsMenu = false })
-                                        } else {
-                                            faultsDict.forEach { fault ->
-                                                DropdownMenuItem(
-                                                    text = { Text(fault, color = AppText, fontSize = 12.sp) },
-                                                    onClick = {
-                                                        val newVal = if (item.visitType.isBlank()) fault else "${item.visitType.trim()} + $fault"
-                                                        visits = visits.toMutableList().also { it[index] = item.copy(visitType = newVal) }
-                                                        showFaultsMenu = false
-                                                    }
-                                                )
+                                DarkTextField(
+                                    value = item.visitType,
+                                    onValueChange = { vt -> visits = visits.toMutableList().also { it[index] = item.copy(visitType = vt) } },
+                                    label = "الزيارة / العطل",
+                                    trailingIcon = {
+                                        Box(
+                                            modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(7.dp)).background(Color(0x2ED6B67C))
+                                                .clickable { showFaultsPicker = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("▼", color = Color(0xFFD6B67C), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                if (showMachinesPicker) {
+                                    SmartDictionaryPickerDialog(
+                                        title = "اختر الماكينة من القاموس",
+                                        accent = TabColorDaily,
+                                        items = machinesDict.map { (c, n) -> c to n },
+                                        onDismiss = { showMachinesPicker = false },
+                                        onSelect = { code, name ->
+                                            visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code, machineName = name) }
+                                            showMachinesPicker = false
+                                            if (settings.repeatMachineAlert) {
+                                                repeatAlertMsg = DomainLogic.checkRepeatMachine30Days(code, allReports, settings.repeatThreshold)
+                                                if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
                                             }
                                         }
-                                    }
+                                    )
+                                }
+                                if (showFaultsPicker) {
+                                    SmartDictionaryPickerDialog(
+                                        title = "اختر العطل / الزيارة",
+                                        accent = Color(0xFFD6B67C),
+                                        items = faultsDict.map { "" to it },
+                                        onDismiss = { showFaultsPicker = false },
+                                        onSelect = { _, fault ->
+                                            val newVal = if (item.visitType.isBlank()) fault else "${item.visitType.trim()} + $fault"
+                                            visits = visits.toMutableList().also { it[index] = item.copy(visitType = newVal) }
+                                            showFaultsPicker = false
+                                        }
+                                    )
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -446,7 +506,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                     ExportActionBtn("Pdf", BtnPdfColor, Modifier.weight(1f)) { ExportManager.exportDailyReportPdf(context, buildReportEntity()) }
                     ExportActionBtn("Whatsapp", BtnWaColor, Modifier.weight(1f)) { ExportManager.shareText(context, "ملخص واتساب", ExportManager.buildWhatsappText(buildReportEntity())) }
                     ExportActionBtn("Shift", BtnShiftColor, Modifier.weight(1f)) { ExportManager.shareText(context, "تسليم شيفت", ExportManager.buildShiftHandoverText(buildReportEntity())) }
-                    ExportActionBtn("Excel", BtnExcelColor, Modifier.weight(1f)) { ExportManager.exportReportsCsv(context, listOf(buildReportEntity()), "report-$date.csv") }
+                    ExportActionBtn("Excel", BtnExcelColor, Modifier.weight(1f)) { ExportManager.exportReportsCsv(context, listOf(buildReportEntity()), "report-$date.xls") }
                 }
             }
         }
@@ -485,7 +545,15 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
         }
     }
     if (showSigDialog) {
-        SignaturePadDialog(onDismiss = { showSigDialog = false }, onConfirmBase64 = { b64 -> signatureBase64 = b64; showSigDialog = false; Toast.makeText(context, "تم اعتماد التوقيع", Toast.LENGTH_SHORT).show() })
+        SignaturePadDialog(
+            onDismiss = { showSigDialog = false },
+            onConfirmBase64 = { b64 ->
+                signatureBase64 = b64
+                showSigDialog = false
+                playUiFeedbackSound(context, settings)
+                Toast.makeText(context, "تم اعتماد التوقيع", Toast.LENGTH_SHORT).show()
+            }
+        )
     }
     if (showMachineDialog) {
         UnifiedMachineDialog(db = db, onDismiss = { showMachineDialog = false })
@@ -516,6 +584,92 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
         )
     }
 }
+
+@Composable
+fun SmartDictionaryPickerDialog(
+    title: String,
+    accent: Color,
+    items: List<Pair<String, String>>,
+    onDismiss: () -> Unit,
+    onSelect: (String, String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(items, query) {
+        if (query.isBlank()) items
+        else items.filter { (code, name) -> code.contains(query, true) || name.contains(query, true) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppSurface,
+        title = { Text(title, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DarkTextField(value = query, onValueChange = { query = it }, label = "ابحث بالرقم أو الاسم...", modifier = Modifier.fillMaxWidth())
+                if (filtered.isEmpty()) {
+                    Text("لا توجد عناصر مطابقة", color = AppSubtle, fontSize = 12.sp)
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(filtered) { (code, name) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(10.dp))
+                                    .clickable { onSelect(code, name) }.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (code.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.2f))
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("#$code", color = accent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                                Text(name, color = AppText, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق", color = accent) } }
+    )
+}
+@Composable
+fun AutocompleteTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    suggestions: List<String>,
+    modifier: Modifier = Modifier
+) {
+    val matching = remember(value, suggestions) {
+        if (value.isBlank()) emptyList()
+        else suggestions.filter { it.contains(value.trim(), ignoreCase = true) && !it.equals(value.trim(), ignoreCase = true) }.take(4)
+    }
+
+    Column(modifier = modifier) {
+        DarkTextField(value = value, onValueChange = onValueChange, label = label, modifier = Modifier.fillMaxWidth())
+        if (matching.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                matching.forEach { sug ->
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(TabColorDaily.copy(alpha = 0.16f))
+                            .border(1.dp, TabColorDaily.copy(alpha = 0.5f), RoundedCornerShape(7.dp))
+                            .clickable { onValueChange(sug) }.padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(sug, color = TabColorDaily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SectionCard(title: String, accentColor: Color, trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = AppSurface), border = BorderStroke(1.dp, AppBorder), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {

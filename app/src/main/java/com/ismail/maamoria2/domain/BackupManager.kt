@@ -23,24 +23,34 @@ import java.io.InputStreamReader
 
 object BackupManager {
 
+    suspend fun exportFullBackup(context: Context, db: AppDatabase, settings: UserSettings) {
+        exportFullBackupJson(context, db, settings)
+    }
+
+    suspend fun importFullBackup(context: Context, uri: Uri, db: AppDatabase, settingsStore: SettingsStore) {
+        val current = settingsStore.settingsFlow.first()
+        importFullBackupJson(context, uri, db, settingsStore, current)
+    }
+
     suspend fun exportFullBackupJson(context: Context, db: AppDatabase, settings: UserSettings) {
         val dao = db.appDao()
         val root = JSONObject()
-        root.put("version", 3)
+        root.put("version", 4)
         root.put("createdAt", DomainLogic.todayIso())
 
         root.put("settings", JSONObject().apply {
             put("ownerName", settings.ownerName); put("empCode", settings.empCode)
             put("empDept", settings.empDept); put("empBranch", settings.empBranch)
             put("annualQuota", settings.annualQuota); put("casualQuota", settings.casualQuota)
-            put("machinesDictJson", settings.machinesDictJson); put("faultsDictJson", settings.faultsDictJson)
-            put("machineLocationsJson", settings.machineLocationsJson)
+            put("machinesDictJson", settings.machinesDictJson); put("linesDictJson", settings.linesDictJson)
+            put("faultsDictJson", settings.faultsDictJson); put("machineLocationsJson", settings.machineLocationsJson)
+            put("shiftReminderEnabled", settings.shiftReminderEnabled); put("shiftReminderMinutes", settings.shiftReminderMinutes)
         })
 
         val repsArr = JSONArray()
         dao.getAllReports().first().forEach { r ->
             repsArr.put(JSONObject().apply {
-                put("date", r.date); put("dayName", r.dayName); put("teamLeader", r.teamLeader)
+                put("date", r.date); put("dayName", r.dayName); put("lineName", r.lineName); put("teamLeader", r.teamLeader)
                 put("technician", r.technician); put("secondTechnician", r.secondTechnician)
                 put("driverName", r.driverName); put("vehicleNumber", r.vehicleNumber); put("guard", r.guard)
                 put("departureTime", r.departureTime); put("returnTime", r.returnTime)
@@ -138,12 +148,24 @@ object BackupManager {
 
                 var updatedSettings = currentSettings
                 val mergedMachines = try { JSONObject(currentSettings.machinesDictJson) } catch (_: Exception) { JSONObject() }
+                val mergedLines = DomainLogic.parseLinesMap(currentSettings.linesDictJson).mapValues { it.value.toMutableList() }.toMutableMap()
                 val mergedLocations = try { JSONObject(currentSettings.machineLocationsJson) } catch (_: Exception) { JSONObject() }
                 val mergedFaultsSet = mutableSetOf<String>().apply {
                     try {
                         val arr = JSONArray(currentSettings.faultsDictJson)
                         for (i in 0 until arr.length()) add(arr.getString(i))
                     } catch (_: Exception) { }
+                }
+
+                fun mergeLinesJsonString(rawJson: String) {
+                    val incoming = DomainLogic.parseLinesMap(rawJson)
+                    incoming.forEach { (lineName, codes) ->
+                        val targetList = mergedLines.getOrPut(lineName) { mutableListOf() }
+                        codes.forEach { c ->
+                            mergedLines.values.forEach { it.remove(c) }
+                            targetList.add(c)
+                        }
+                    }
                 }
 
                 fun readVal(r: JsonReader): String = when (r.peek()) {
@@ -200,6 +222,30 @@ object BackupManager {
                                 if (c.isNotBlank() && v.isNotBlank()) { mergedMachines.put(c, v); machinesCount++ }
                             }
                         } catch (_: Exception) { }
+                    } else r.skipValue()
+                }
+
+                fun parseLinesNode(r: JsonReader) {
+                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                        val tempObj = JSONObject()
+                        r.beginObject()
+                        while (r.hasNext()) {
+                            val ln = r.nextName()
+                            val arr = JSONArray()
+                            if (r.peek() == JsonToken.BEGIN_ARRAY) {
+                                r.beginArray()
+                                while (r.hasNext()) {
+                                    val c = DomainLogic.normalizeCode(readVal(r))
+                                    if (c.isNotBlank()) arr.put(c)
+                                }
+                                r.endArray()
+                            } else r.skipValue()
+                            tempObj.put(ln, arr)
+                        }
+                        r.endObject()
+                        mergeLinesJsonString(tempObj.toString())
+                    } else if (r.peek() == JsonToken.STRING) {
+                        mergeLinesJsonString(r.nextString())
                     } else r.skipValue()
                 }
 
@@ -283,8 +329,8 @@ object BackupManager {
                                     0L, dt, src["dayName"] ?: DomainLogic.getArabicDayName(dt),
                                     src["teamLeader"] ?: "", src["technician"] ?: "", src["secondTechnician"] ?: "",
                                     src["driverName"] ?: "", src["vehicleNumber"] ?: "", src["guard"] ?: "",
-                                    src["departureTime"] ?: "", src["returnTime"] ?: "", "", sig, visitsStr
-
+                                    src["departureTime"] ?: "", src["returnTime"] ?: "", "", sig, visitsStr,
+                                    src["lineName"] ?: ""
                                 )
                             )
                             repsCount++
@@ -410,6 +456,7 @@ object BackupManager {
                             "db", "data", "dicts", "dictionaries" -> if (r.peek() == JsonToken.BEGIN_OBJECT) parseContainerObject(r) else r.skipValue()
                             "reports" -> if (r.peek() == JsonToken.BEGIN_ARRAY) parseReportsArray(r) else r.skipValue()
                             "machines", "machinesDict", "machinesDictJson" -> parseMachinesNode(r)
+                            "lines", "linesDict", "linesDictJson" -> parseLinesNode(r)
                             "faults", "faultsDict", "faultsDictJson" -> parseFaultsNode(r)
                             "shifts", "shiftDays", "calendar" -> parseShiftsNode(r)
                             "shiftTemplates", "templates" -> if (r.peek() == JsonToken.BEGIN_ARRAY) {
@@ -481,6 +528,7 @@ object BackupManager {
                                 while (r.hasNext()) {
                                     when (r.nextName()) {
                                         "machinesDictJson", "machines" -> parseMachinesNode(r)
+                                        "linesDictJson", "lines" -> parseLinesNode(r)
                                         "faultsDictJson", "faults" -> parseFaultsNode(r)
                                         "machineLocationsJson" -> {
                                             try {
@@ -494,6 +542,8 @@ object BackupManager {
                                         "empBranch" -> updatedSettings = updatedSettings.copy(empBranch = readVal(r).ifBlank { updatedSettings.empBranch })
                                         "annualQuota" -> updatedSettings = updatedSettings.copy(annualQuota = readVal(r).toIntOrNull() ?: updatedSettings.annualQuota)
                                         "casualQuota" -> updatedSettings = updatedSettings.copy(casualQuota = readVal(r).toIntOrNull() ?: updatedSettings.casualQuota)
+                                        "shiftReminderEnabled" -> updatedSettings = updatedSettings.copy(shiftReminderEnabled = readVal(r).toBoolean())
+                                        "shiftReminderMinutes" -> updatedSettings = updatedSettings.copy(shiftReminderMinutes = readVal(r).toIntOrNull() ?: updatedSettings.shiftReminderMinutes)
                                         else -> r.skipValue()
                                     }
                                 }
@@ -519,8 +569,12 @@ object BackupManager {
                 }
 
                 val finalFaultsArr = JSONArray().apply { mergedFaultsSet.forEach { put(it) } }
+                val finalLinesObj = JSONObject().apply {
+                    mergedLines.forEach { (ln, codes) -> put(ln, JSONArray().apply { codes.distinct().forEach { put(it) } }) }
+                }
                 updatedSettings = updatedSettings.copy(
                     machinesDictJson = mergedMachines.toString(),
+                    linesDictJson = finalLinesObj.toString(),
                     faultsDictJson = finalFaultsArr.toString(),
                     machineLocationsJson = mergedLocations.toString()
                 )
@@ -533,9 +587,11 @@ object BackupManager {
         }
         Toast.makeText(context, resultMsg, Toast.LENGTH_LONG).show()
     }
+
     fun exportDictsJson(context: Context, settings: UserSettings) {
         val obj = JSONObject().apply {
             put("machines", try { JSONObject(settings.machinesDictJson) } catch (_: Exception) { JSONObject() })
+            put("lines", try { JSONObject(settings.linesDictJson) } catch (_: Exception) { JSONObject() })
             put("faults", try { JSONArray(settings.faultsDictJson) } catch (_: Exception) { JSONArray() })
         }
         saveAndShareJson(context, "Maamoria_Dicts_${DomainLogic.todayIso()}.json", obj.toString(2))
@@ -547,9 +603,10 @@ object BackupManager {
             val obj = JSONObject(raw.trim().removePrefix("\uFEFF"))
             val rootNode = obj.optJSONObject("db") ?: obj
             val mObj = rootNode.optJSONObject("machines")?.toString() ?: currentSettings.machinesDictJson
+            val lObj = rootNode.optJSONObject("lines")?.toString() ?: currentSettings.linesDictJson
             val fArr = rootNode.optJSONArray("faults")?.toString() ?: currentSettings.faultsDictJson
-            settingsStore.saveSettings(currentSettings.copy(machinesDictJson = mObj, faultsDictJson = fArr))
-            Toast.makeText(context, "تم استيراد القواميس بنجاح!", Toast.LENGTH_SHORT).show()
+            settingsStore.saveSettings(currentSettings.copy(machinesDictJson = mObj, linesDictJson = lObj, faultsDictJson = fArr))
+            Toast.makeText(context, "تم استيراد القواميس والخطوط بنجاح!", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(context, "خطأ في ملف القواميس: ${e.message}", Toast.LENGTH_LONG).show()
         }

@@ -732,3 +732,68 @@ private fun DictionariesAndLinesSection(settings: UserSettings, settingsStore: S
         )
     }
 }
+@Composable
+fun GlobalSearchDialog(db: AppDatabase, onDismiss: () -> Unit) {
+    val dao = db.appDao()
+    val reports by dao.getAllReports().collectAsState(initial = emptyList())
+    val docs by dao.getAllDocuments().collectAsState(initial = emptyList())
+    val penalties by dao.getAllPenalties().collectAsState(initial = emptyList())
+    val engineers by dao.getAllEngineerVisits().collectAsState(initial = emptyList())
+    val leaves by dao.getAllLeaves().collectAsState(initial = emptyList())
+    val incidents by dao.getAllIncidents().collectAsState(initial = emptyList())
+
+    var q by remember { mutableStateOf("") }
+
+    val results = remember(q, reports, docs, penalties, engineers, leaves, incidents) {
+        val term = q.trim()
+        if (term.length < 2) emptyList()
+        else buildList {
+            reports.filter {
+                it.date.contains(term, true) || it.lineName.contains(term, true) ||
+                    it.teamLeader.contains(term, true) || it.vehicleNumber.contains(term, true) ||
+                    it.visitsJson.contains(term, true)
+            }.forEach { r ->
+                val ln = if (r.lineName.isNotBlank()) " [${r.lineName}]" else ""
+                add("تقرير يومي: ${r.date}$ln (${r.teamLeader.ifBlank { "-" }})")
+            }
+            docs.filter { it.title.contains(term, true) || it.linkTag.contains(term, true) || it.date.contains(term, true) }
+                .forEach { d -> add("مستند (${d.category}): ${d.title} - ${d.date}") }
+            penalties.filter { it.reason.contains(term, true) || it.refNumber.contains(term, true) || it.date.contains(term, true) }
+                .forEach { p -> add("${p.type} (${p.status}): ${p.date} - ${p.reason.ifBlank { p.refNumber }}") }
+            engineers.filter { it.engineerName.contains(term, true) || it.machineNumber.contains(term, true) || it.notes.contains(term, true) }
+                .forEach { e -> add("زيارة مهندس: ${e.engineerName} | مكنة ${e.machineNumber} (${e.date})") }
+            leaves.filter { it.type.contains(term, true) || it.reason.contains(term, true) || it.date.contains(term, true) }
+                .forEach { l -> add("إجازة/إذن (${l.type}): ${l.date} - ${l.reason}") }
+            incidents.filter { it.description.contains(term, true) || it.placeOrMachine.contains(term, true) || it.date.contains(term, true) }
+                .forEach { i -> add("حدث (${i.severity}): ${i.placeOrMachine} - ${i.description}") }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppSurface,
+        title = { Text("بحث شامل في السجلات", color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DarkTextField(value = q, onValueChange = { q = it }, label = "ابحث برقم مكنة، خط، اسم، تاريخ، قرار...", modifier = Modifier.fillMaxWidth())
+                if (q.trim().length < 2) {
+                    Text("اكتب حرفين على الأقل للبحث في جميع أقسام التطبيق.", color = AppSubtle, fontSize = 11.sp)
+                } else if (results.isEmpty()) {
+                    Text("لا توجد نتائج مطابقة.", color = AppSubtle, fontSize = 12.sp)
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(results) { hit ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                                    .background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(9.dp)).padding(8.dp)
+                            ) {
+                                Text(hit, color = AppText, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق", color = TabColorDaily) } }
+    )
+}

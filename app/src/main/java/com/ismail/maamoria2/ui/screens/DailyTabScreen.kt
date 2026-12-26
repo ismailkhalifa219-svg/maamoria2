@@ -6,6 +6,8 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.ismail.maamoria2.data.*
 import com.ismail.maamoria2.domain.DomainLogic
 import com.ismail.maamoria2.domain.ExportManager
@@ -35,11 +40,11 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
-
 private object DailyReportDraft {
     var initialized = false
     var reportId = 0L
     var date = ""
+    var lineName = ""
     var teamLeader = ""
     var technician = ""
     var secondTechnician = ""
@@ -62,6 +67,7 @@ private fun playUiFeedbackSound(context: android.content.Context, settings: User
         tg.startTone(ToneGenerator.TONE_PROP_ACK, 140)
     } catch (_: Exception) { }
 }
+
 @Composable
 fun DailyTabScreen(db: AppDatabase, settings: UserSettings, onNavigateToDocs: () -> Unit) {
     var subSection by remember { mutableStateOf("reports") }
@@ -95,7 +101,6 @@ fun DailyTabScreen(db: AppDatabase, settings: UserSettings, onNavigateToDocs: ()
         }
     }
 }
-
 @Composable
 fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDocs: () -> Unit) {
     val context = LocalContext.current
@@ -125,6 +130,9 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
         } catch (_: Exception) { }
         map.toSortedMap(compareBy({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it }))
     }
+    val linesList = remember(settings.linesDictJson) {
+        DomainLogic.parseLinesMap(settings.linesDictJson).keys.toList()
+    }
     val faultsDict = remember(settings.faultsDictJson) {
         val list = mutableListOf<String>()
         try {
@@ -141,7 +149,6 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
         } catch (_: Exception) { }
         map
     }
-
     val crewNamesHistory = remember(allReports, settings.ownerName) {
         val names = linkedSetOf<String>()
         if (settings.ownerName.isNotBlank()) names.add(settings.ownerName.trim())
@@ -154,9 +161,9 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     val vehiclesHistory = remember(allReports) {
         allReports.map { it.vehicleNumber.trim() }.filter { it.isNotBlank() }.distinct()
     }
-
     var reportId by remember { mutableLongStateOf(DailyReportDraft.reportId) }
     var date by remember { mutableStateOf(DailyReportDraft.date) }
+    var lineName by remember { mutableStateOf(DailyReportDraft.lineName) }
     var teamLeader by remember { mutableStateOf(DailyReportDraft.teamLeader) }
     var technician by remember { mutableStateOf(DailyReportDraft.technician) }
     var secondTechnician by remember { mutableStateOf(DailyReportDraft.secondTechnician) }
@@ -169,9 +176,10 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     var visits by remember { mutableStateOf(DailyReportDraft.visits) }
     var expandedVisitId by remember { mutableStateOf(DailyReportDraft.expandedVisitId) }
 
-    LaunchedEffect(reportId, date, teamLeader, technician, secondTechnician, guard, driverName, vehicleNumber, departureTime, returnTime, signatureBase64, visits, expandedVisitId) {
+    LaunchedEffect(reportId, date, lineName, teamLeader, technician, secondTechnician, guard, driverName, vehicleNumber, departureTime, returnTime, signatureBase64, visits, expandedVisitId) {
         DailyReportDraft.reportId = reportId
         DailyReportDraft.date = date
+        DailyReportDraft.lineName = lineName
         DailyReportDraft.teamLeader = teamLeader
         DailyReportDraft.technician = technician
         DailyReportDraft.secondTechnician = secondTechnician
@@ -187,12 +195,37 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
     var showExtraDetails by remember { mutableStateOf(false) }
     var showSigDialog by remember { mutableStateOf(false) }
     var showMachineDialog by remember { mutableStateOf(false) }
+    var showSmartImportDialog by remember { mutableStateOf(false) }
+    var smartImportRawText by remember { mutableStateOf("") }
+    var ocrBusy by remember { mutableStateOf(false) }
     var locDialogCode by remember { mutableStateOf<String?>(null) }
     var locDialogName by remember { mutableStateOf("") }
     var locDialogUrl by remember { mutableStateOf("") }
     var repeatAlertMsg by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
+    val ocrLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            ocrBusy = true
+            try {
+                val image = InputImage.fromFilePath(context, uri)
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                recognizer.process(image)
+                    .addOnSuccessListener { result ->
+                        smartImportRawText = result.text
+                        ocrBusy = false
+                        if (result.text.isBlank()) Toast.makeText(context, "لم يتم العثور على نصوص واضحة في الصورة", Toast.LENGTH_SHORT).show()
+                    }
+                    .addOnFailureListener {
+                        ocrBusy = false
+                        Toast.makeText(context, "تعذر قراءة الصورة", Toast.LENGTH_SHORT).show()
+                    }
+            } catch (_: Exception) {
+                ocrBusy = false
+                Toast.makeText(context, "خطأ في فتح الصورة", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val dayName = remember(date) { DomainLogic.getArabicDayName(date) }
     val linkedDocsCount = remember(allDocs, date) { allDocs.count { it.date == date } }
     val maintenanceWarning = remember(settings.machinesDictJson, allReports) { DomainLogic.checkMaintenanceDue60Days(settings.machinesDictJson, allReports) }
@@ -210,7 +243,8 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
             teamLeader = teamLeader.trim(), technician = technician.trim(), secondTechnician = secondTechnician.trim(),
             driverName = driverName.trim(), vehicleNumber = vehicleNumber.trim(), guard = guard.trim(),
             departureTime = departureTime, returnTime = returnTime, signatureBase64 = signatureBase64,
-            visitsJson = DomainLogic.serializeVisits(cleanVisits)
+            visitsJson = DomainLogic.serializeVisits(cleanVisits),
+            lineName = lineName.trim()
         )
     }
 
@@ -221,7 +255,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                     MiniActionButton("آخر تقرير") {
                         scope.launch {
                             dao.getLastReport()?.let { last ->
-                                reportId = last.id; date = last.date; teamLeader = last.teamLeader; technician = last.technician
+                                reportId = last.id; date = last.date; lineName = last.lineName; teamLeader = last.teamLeader; technician = last.technician
                                 secondTechnician = last.secondTechnician; guard = last.guard; driverName = last.driverName
                                 vehicleNumber = last.vehicleNumber; departureTime = last.departureTime; returnTime = last.returnTime
                                 signatureBase64 = last.signatureBase64
@@ -232,7 +266,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                         }
                     }
                     MiniActionButton("جديد") {
-                        reportId = 0L; date = DomainLogic.todayIso()
+                        reportId = 0L; date = DomainLogic.todayIso(); lineName = ""
                         teamLeader = if (settings.ownerRole == "teamLeader") settings.ownerName else ""
                         technician = if (settings.ownerRole == "technician") settings.ownerName else ""
                         secondTechnician = ""; guard = ""; driverName = ""; vehicleNumber = ""
@@ -261,6 +295,15 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                     DarkTextField(value = dayName, onValueChange = {}, label = "اليوم", readOnly = true, modifier = Modifier.weight(1f))
                 }
                 Spacer(modifier = Modifier.height(6.dp))
+                AutocompleteTextField(value = lineName, onValueChange = { lineName = it }, label = "الخط (يُملأ تلقائياً أو اختره)", suggestions = linesList, modifier = Modifier.fillMaxWidth())
+                if (linesList.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        linesList.forEach { ln ->
+                            MiniActionButton(ln, highlight = lineName == ln) { lineName = ln }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AutocompleteTextField(value = teamLeader, onValueChange = { teamLeader = it }, label = "قائد الطقم", suggestions = crewNamesHistory, modifier = Modifier.weight(1f))
                     AutocompleteTextField(value = technician, onValueChange = { technician = it }, label = "الفنى", suggestions = crewNamesHistory, modifier = Modifier.weight(1f))
@@ -278,6 +321,7 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                 dao.getLastReport()?.let { last ->
                                     teamLeader = last.teamLeader; technician = last.technician; secondTechnician = last.secondTechnician
                                     guard = last.guard; driverName = last.driverName; vehicleNumber = last.vehicleNumber
+                                    if (lineName.isBlank()) lineName = last.lineName
                                     Toast.makeText(context, "تم نسخ آخر طاقم", Toast.LENGTH_SHORT).show()
                                 }
                             }
@@ -329,6 +373,26 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                     ) { Text("+ إضافة مكنة", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                 }
             }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    OutlinedButton(
+                        onClick = { smartImportRawText = ""; showSmartImportDialog = true },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, TabColorDaily)
+                    ) { Text("📷 استيراد (صورة / نص)", fontSize = 11.sp, color = TabColorDaily, fontWeight = FontWeight.Bold, maxLines = 1) }
+
+                    OutlinedButton(
+                        onClick = {
+                            val routeUri = DomainLogic.buildDailyRouteMapUri(visits, machineLocations)
+                            if (routeUri == null) {
+                                Toast.makeText(context, "أضف ماكينات في التقرير أولاً لعرض خط السير", Toast.LENGTH_SHORT).show()
+                            } else {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, routeUri))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, Color(0xFFD6B67C))
+                    ) { Text("🗺️ خط السير اليومي", fontSize = 11.sp, color = Color(0xFFD6B67C), fontWeight = FontWeight.Bold, maxLines = 1) }
+                }
                 if (timeWarnings.isNotEmpty()) WarningBanner(timeWarnings.joinToString("\n") { "- $it" })
                 maintenanceWarning?.let { WarningBanner(it) }
                 repeatAlertMsg?.let { WarningBanner(it, isDanger = true) }
@@ -359,6 +423,10 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                             val code = DomainLogic.normalizeCode(raw)
                                             val autoName = machinesDict[code] ?: item.machineName
                                             visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code, machineName = autoName) }
+                                            if (lineName.isBlank()) {
+                                                val foundLine = DomainLogic.findLineForMachine(code, settings.linesDictJson)
+                                                if (foundLine.isNotBlank()) lineName = foundLine
+                                            }
                                             if (settings.repeatMachineAlert) {
                                                 repeatAlertMsg = DomainLogic.checkRepeatMachine30Days(code, allReports, settings.repeatThreshold)
                                                 if (repeatAlertMsg != null) DomainLogic.playAlertSound(settings)
@@ -394,7 +462,6 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 )
-
                                 if (showMachinesPicker) {
                                     SmartDictionaryPickerDialog(
                                         title = "اختر الماكينة من القاموس",
@@ -403,6 +470,10 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
                                         onDismiss = { showMachinesPicker = false },
                                         onSelect = { code, name ->
                                             visits = visits.toMutableList().also { it[index] = item.copy(machineNumber = code, machineName = name) }
+                                            if (lineName.isBlank()) {
+                                                val foundLine = DomainLogic.findLineForMachine(code, settings.linesDictJson)
+                                                if (foundLine.isNotBlank()) lineName = foundLine
+                                            }
                                             showMachinesPicker = false
                                             if (settings.repeatMachineAlert) {
                                                 repeatAlertMsg = DomainLogic.checkRepeatMachine30Days(code, allReports, settings.repeatThreshold)
@@ -514,25 +585,26 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
             SectionCard(title = "السجل والبحث", accentColor = TabColorDaily, trailing = {
                 MiniActionButton("ملف مكنة شامل", highlight = true) { showMachineDialog = true }
             }) {
-                DarkTextField(value = searchQuery, onValueChange = { searchQuery = it }, label = "بحث في التقارير (مكنة، عطل، تاريخ...)", modifier = Modifier.fillMaxWidth())
+                DarkTextField(value = searchQuery, onValueChange = { searchQuery = it }, label = "بحث في التقارير (مكنة، خط، عطل، تاريخ...)", modifier = Modifier.fillMaxWidth())
             }
         }
         val filteredReports = allReports.filter {
-            searchQuery.isBlank() || it.date.contains(searchQuery, true) || it.teamLeader.contains(searchQuery, true) || it.vehicleNumber.contains(searchQuery, true) || it.visitsJson.contains(searchQuery, true)
+            searchQuery.isBlank() || it.date.contains(searchQuery, true) || it.lineName.contains(searchQuery, true) || it.teamLeader.contains(searchQuery, true) || it.vehicleNumber.contains(searchQuery, true) || it.visitsJson.contains(searchQuery, true)
         }
         items(filteredReports, key = { it.id }) { rep ->
             val vCount = DomainLogic.parseVisits(rep.visitsJson).size
+            val lineTag = if (rep.lineName.isNotBlank()) " [${rep.lineName}]" else ""
             Row(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(AppSurfaceDark).border(1.dp, AppBorder, RoundedCornerShape(12.dp)).padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("${rep.date} - ${rep.dayName}", fontWeight = FontWeight.Bold, color = AppText, fontSize = 13.sp)
+                    Text("${rep.date} - ${rep.dayName}$lineTag", fontWeight = FontWeight.Bold, color = AppText, fontSize = 13.sp)
                     Text("${rep.teamLeader.ifBlank { "-" }} | ${rep.vehicleNumber.ifBlank { "-" }} | زيارات: $vCount", color = AppSubtle, fontSize = 11.sp)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MiniActionButton("فتح", highlight = true) {
-                        reportId = rep.id; date = rep.date; teamLeader = rep.teamLeader; technician = rep.technician
+                        reportId = rep.id; date = rep.date; lineName = rep.lineName; teamLeader = rep.teamLeader; technician = rep.technician
                         secondTechnician = rep.secondTechnician; guard = rep.guard; driverName = rep.driverName
                         vehicleNumber = rep.vehicleNumber; departureTime = rep.departureTime; returnTime = rep.returnTime; signatureBase64 = rep.signatureBase64
                         val parsed = DomainLogic.parseVisits(rep.visitsJson)
@@ -544,20 +616,64 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
             }
         }
     }
+    if (showSmartImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showSmartImportDialog = false }, containerColor = AppSurface,
+            title = { Text("القارئ الذكي (بفلتر القاموس)", color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("اختر صورة أو الصق رسالة واتساب؛ سيتم استخراج الماكينات المسجلة في القاموس فقط وتجاهل أي أرقام أخرى.", color = AppSubtle, fontSize = 11.sp)
+                    OutlinedButton(
+                        onClick = { ocrLauncher.launch("image/*") },
+                        border = BorderStroke(1.dp, TabColorDaily),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (ocrBusy) "جاري قراءة الصورة..." else "🖼️ اختيار صورة من الاستوديو (OCR)", color = TabColorDaily, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    OutlinedTextField(
+                        value = smartImportRawText,
+                        onValueChange = { smartImportRawText = it },
+                        label = { Text("النص المستخرج أو رسالة الواتساب...", fontSize = 11.sp) },
+                        modifier = Modifier.fillMaxWidth().height(130.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = AppSurface2, unfocusedContainerColor = AppSurface2, focusedTextColor = AppText, unfocusedTextColor = AppText)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val res = DomainLogic.parseSmartImportText(smartImportRawText, machinesDict, settings.linesDictJson, faultsDict, crewNamesHistory, vehiclesHistory)
+                    if (res.visits.isEmpty() && res.detectedLine.isBlank() && res.detectedCrew.isEmpty() && res.detectedVehicle.isBlank()) {
+                        Toast.makeText(context, "لم يتم العثور على ماكينات مسجلة في القاموس داخل النص", Toast.LENGTH_LONG).show()
+                    } else {
+                        if (res.detectedLine.isNotBlank() && lineName.isBlank()) lineName = res.detectedLine
+                        if (res.detectedVehicle.isNotBlank() && vehicleNumber.isBlank()) vehicleNumber = res.detectedVehicle
+                        if (res.detectedCrew.isNotEmpty() && teamLeader.isBlank()) teamLeader = res.detectedCrew.first()
+                        if (res.detectedCrew.size >= 2 && technician.isBlank()) technician = res.detectedCrew[1]
+                        if (res.visits.isNotEmpty()) {
+                            val nonEmptyCurrent = visits.filter { it.machineNumber.isNotBlank() || it.machineName.isNotBlank() || it.visitType.isNotBlank() }
+                            val existingCodes = nonEmptyCurrent.map { DomainLogic.normalizeCode(it.machineNumber).lowercase() }.toSet()
+                            val brandNew = res.visits.filter { DomainLogic.normalizeCode(it.machineNumber).lowercase() !in existingCodes }
+                            visits = (nonEmptyCurrent + brandNew).ifEmpty { res.visits }
+                            expandedVisitId = visits.lastOrNull()?.id ?: ""
+                        }
+                        Toast.makeText(context, "تم استيراد ${res.visits.size} ماكينة مطابقة للقاموس", Toast.LENGTH_SHORT).show()
+                        showSmartImportDialog = false
+                    }
+                }) { Text("تحليل وإضافة للتقرير", color = TabColorDaily, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { showSmartImportDialog = false }) { Text("إلغاء", color = AppSubtle) } }
+        )
+    }
     if (showSigDialog) {
         SignaturePadDialog(
             onDismiss = { showSigDialog = false },
             onConfirmBase64 = { b64 ->
-                signatureBase64 = b64
-                showSigDialog = false
+                signatureBase64 = b64; showSigDialog = false
                 playUiFeedbackSound(context, settings)
                 Toast.makeText(context, "تم اعتماد التوقيع", Toast.LENGTH_SHORT).show()
             }
         )
     }
-    if (showMachineDialog) {
-        UnifiedMachineDialog(db = db, onDismiss = { showMachineDialog = false })
-    }
+    if (showMachineDialog) { UnifiedMachineDialog(db = db, onDismiss = { showMachineDialog = false }) }
     if (locDialogCode != null) {
         AlertDialog(
             onDismissRequest = { locDialogCode = null }, containerColor = AppSurface,
@@ -584,7 +700,6 @@ fun DailyReportsSection(db: AppDatabase, settings: UserSettings, onNavigateToDoc
         )
     }
 }
-
 @Composable
 fun SmartDictionaryPickerDialog(
     title: String,
@@ -636,6 +751,7 @@ fun SmartDictionaryPickerDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق", color = accent) } }
     )
 }
+
 @Composable
 fun AutocompleteTextField(
     value: String,
@@ -774,6 +890,7 @@ fun WarningBanner(text: String, isDanger: Boolean = false) {
         Text(text, color = if (isDanger) Color(0xFFE2A4B0) else Color(0xFFD6B67C), fontSize = 11.sp)
     }
 }
+
 @Composable
 fun EngineersSection(db: AppDatabase) {
     val scope = rememberCoroutineScope(); val dao = db.appDao(); val list by dao.getAllEngineerVisits().collectAsState(initial = emptyList())
@@ -881,6 +998,7 @@ fun LeavesSection(db: AppDatabase, settings: UserSettings) {
         }
     }
 }
+
 @Composable
 fun IncidentsSection(db: AppDatabase) {
     val scope = rememberCoroutineScope(); val dao = db.appDao(); val list by dao.getAllIncidents().collectAsState(initial = emptyList())
@@ -928,3 +1046,4 @@ fun IncidentsSection(db: AppDatabase) {
         }
     }
 }
+

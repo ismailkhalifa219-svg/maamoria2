@@ -35,6 +35,9 @@ interface AppDao {
     @Upsert
     suspend fun upsertShiftTemplate(template: ShiftTemplateEntity)
 
+    @Delete
+    suspend fun deleteShiftTemplate(template: ShiftTemplateEntity)
+
     @Query("SELECT * FROM documents ORDER BY date DESC, id DESC")
     fun getAllDocuments(): Flow<List<DocumentEntity>>
 
